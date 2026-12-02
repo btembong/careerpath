@@ -391,7 +391,17 @@ export class LiveService {
   /** Link a Daily recording to the class that used that room. Manual links a teacher pasted are left alone. */
   private async attachRecording(roomName: string, recordingId: string) {
     const liveClass = await this.prisma.liveClass.findFirst({ where: { dailyRoomUrl: { endsWith: `/${roomName}` } } });
-    if (!liveClass) { this.logger.warn(`Recording ${recordingId}: no class for room ${roomName}`); return null; }
+    if (!liveClass) {
+      // A live event's room: its replay comes from here
+      const event = await this.prisma.liveEvent.findFirst({ where: { dailyRoomUrl: { endsWith: `/${roomName}` } }, select: { id: true } });
+      if (event) {
+        await this.prisma.liveEvent.update({ where: { id: event.id }, data: { recordingId } });
+        this.logger.log(`Recording ${recordingId} linked to event ${event.id}`);
+        return event.id;
+      }
+      this.logger.warn(`Recording ${recordingId}: no class for room ${roomName}`);
+      return null;
+    }
     await this.prisma.liveClass.update({
       where: { id: liveClass.id },
       data: { recordingId, ...(liveClass.recordingUrl ? {} : { recordingUrl: `/recordings/${liveClass.id}` }) },

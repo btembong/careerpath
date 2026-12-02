@@ -91,6 +91,35 @@ export class DailyService {
   }
 
   /**
+   * A live event room in broadcast mode: only owners (hosts and co-hosts) send video and sound, everyone
+   * else watches, so it stays smooth on phones. No pre-join screen or waiting room; our own Q&A replaces chat.
+   * Our Daily plan allows at most 200 people in a room (checked 2 December 2026).
+   */
+  async createEventRoom(name: string, durationMinutes: number, maxParticipants: number): Promise<DailyRoom> {
+    if (this.fake) return { id: name, name, url: `https://fake-events.daily.co/${name}`, created_at: new Date().toISOString(), privacy: 'private' } as unknown as DailyRoom;
+    try {
+      const res = await this.client.post<DailyRoom>('/rooms', {
+        name, privacy: 'private',
+        properties: {
+          owner_only_broadcast: true,
+          max_participants: Math.min(EVENT_ROOM_MAX, maxParticipants),
+          enable_prejoin_ui: false, enable_knocking: false, enable_chat: false,
+          enable_screenshare: true, enable_network_ui: true,
+          start_video_off: false, start_audio_off: false,
+          // Runs over by up to an hour before the room closes itself
+          exp: Math.floor(Date.now() / 1000) + (durationMinutes + 60) * 60,
+          eject_at_room_exp: true,
+        },
+      });
+      this.logger.log(`Created Daily event room: ${res.data.name}`);
+      return res.data;
+    } catch (err: any) {
+      this.logger.error('Failed to create event room', err.response?.data ?? err.message);
+      throw new InternalServerErrorException('Could not open the event room');
+    }
+  }
+
+  /**
    * A voice call room: audio only, no waiting room or pre-join screen, closes 3 hours after it opens.
    */
   async createCallRoom(name: string, maxParticipants: number): Promise<DailyRoom> {
@@ -221,6 +250,9 @@ export class DailyService {
 }
 
 // ── Types ─────────────────────────────────────────────────
+
+/** The most people Daily lets into one room on our plan */
+export const EVENT_ROOM_MAX = 200;
 
 export interface CreateRoomOptions {
   name: string;

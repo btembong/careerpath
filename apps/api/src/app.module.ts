@@ -47,6 +47,7 @@ import { CourseAdminModule } from './course-admin/course-admin.module';
 import { AlertsModule } from './alerts/alerts.module';
 import { AiModule } from './ai/ai.module';
 import { OnboardingVideoModule } from './onboarding-video/onboarding-video.module';
+import { EventsModule } from './events/events.module';
 import { NotificationsModule } from './notifications/notifications.module';
 import { ReferralsModule } from './referrals/referrals.module';
 import { RedisModule } from './redis/redis.module';
@@ -109,6 +110,7 @@ import { RedisModule } from './redis/redis.module';
     AlertsModule,
     AiModule,
     OnboardingVideoModule,
+    EventsModule,
     NotificationsModule,
     ReferralsModule,
   ],

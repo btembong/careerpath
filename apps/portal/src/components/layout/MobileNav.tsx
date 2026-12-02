@@ -36,6 +36,7 @@ const ROLES: Record<string, { tabs: NavItem[]; menu: NavGroup[]; profile: string
       { items: [
         { label: 'My cohorts', href: '/student/cohorts', icon: 'community', also: ['/student/cohort'] },
         { label: 'Live classes', href: '/student/live', icon: 'live' },
+        { label: 'Events', href: '/student/events', icon: 'calendar' },
         { label: 'Study calendar', href: '/student/calendar', icon: 'calendar' },
         { label: 'Assignments', href: '/student/assignments', icon: 'assignments' },
       ] },
@@ -75,6 +76,7 @@ const ROLES: Record<string, { tabs: NavItem[]; menu: NavGroup[]; profile: string
     menu: [
       { items: [
         { label: 'Live classes', href: '/teacher/live', icon: 'live' },
+        { label: 'Events', href: '/teacher/events', icon: 'calendar' },
         { label: 'Recordings', href: '/teacher/recordings', icon: 'play' },
         { label: 'Cohorts', href: '/teacher/cohorts', icon: 'community' },
         { label: 'Assignments', href: '/teacher/assignments', icon: 'assignments', also: ['/teacher/rubrics'] },
@@ -109,6 +111,7 @@ const ROLES: Record<string, { tabs: NavItem[]; menu: NavGroup[]; profile: string
         { label: 'Packages', href: '/admin/packages', icon: 'packages' },
         { label: 'Coupons', href: '/admin/coupons', icon: 'tag' },
         { label: 'Live classes', href: '/admin/live', icon: 'live' },
+        { label: 'Events', href: '/admin/events', icon: 'calendar' },
         { label: 'Commissions', href: '/admin/reviews', icon: 'dollar' },
       ] },
       { items: [

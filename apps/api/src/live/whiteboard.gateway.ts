@@ -170,6 +170,16 @@ export class WhiteboardGateway implements OnGatewayConnection, OnGatewayDisconne
       if (!isAdmin && !leaders.includes(user.id)) return { error: 'Not your session' };
       return { leaders, isLeader: true };
     }
+    if (room.startsWith('event:')) {
+      const event = await this.prisma.liveEvent.findUnique({ where: { id: room.slice(6) }, select: { id: true, hostId: true, speakers: { where: { cohost: true, userId: { not: null } }, select: { userId: true } } } });
+      if (!event) return { error: 'Event not found' };
+      // The host and co-hosts draw; registered people watch
+      const leaders = [event.hostId, ...event.speakers.map(s => s.userId!)];
+      if (isAdmin || leaders.includes(user.id)) return { leaders, isLeader: true };
+      const reg = await this.prisma.eventRegistration.findUnique({ where: { eventId_userId: { eventId: event.id, userId: user.id } } });
+      if (!reg) return { error: 'Register for this event first' };
+      return { leaders, isLeader: false };
+    }
     const liveClass = await this.prisma.liveClass.findUnique({ where: { id: room }, include: { cohort: { select: { teacherId: true } } } });
     if (!liveClass) return { error: 'Class not found' };
     const leaders = [liveClass.cohort.teacherId];

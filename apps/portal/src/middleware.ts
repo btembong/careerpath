@@ -9,7 +9,7 @@ const PUBLIC_PATHS = [
 ];
 // Paths accessible without auth
 // The legal pages are linked from sign-up, so visitors must be able to read them
-const OPEN_PATHS = ['/packages', '/courses', '/teachers', '/offline', '/legal', '/sitemap.xml'];
+const OPEN_PATHS = ['/packages', '/courses', '/teachers', '/events', '/offline', '/legal', '/sitemap.xml'];
 // Open as exact paths only: a prefix like '/teach' would also open the teacher portal ('/teacher/…')
 const OPEN_EXACT = ['/students', '/teach', '/schools'];
 // Logged-in students get sent to in-app equivalents

@@ -55,6 +55,7 @@ const STUDENT: Item[] = [
   { label: 'Classes', icon: 'calendar', children: [
     { label: 'My Cohorts',     href: '/student/cohorts', also: ['/student/cohort'] },
     { label: 'Live Classes',   href: '/student/live' },
+    { label: 'Events',         href: '/student/events' },
     { label: 'Study Calendar', href: '/student/calendar' },
     { label: 'Assignments',    href: '/student/assignments' },
   ]},
@@ -84,6 +85,7 @@ const TEACHER: Item[] = [
     { label: 'Question bank', href: '/teacher/questions' },
     { label: 'Mock exams',    href: '/teacher/mocks' },
     { label: 'Live Classes', href: '/teacher/live' },
+    { label: 'Events',       href: '/teacher/events' },
     { label: 'Recordings',   href: '/teacher/recordings' },
   ]},
   { label: 'Classes', icon: 'calendar', children: [
@@ -110,6 +112,7 @@ const ADMIN: Item[] = [
     { label: 'Packages',        href: '/admin/packages' },
     { label: 'Coupons',         href: '/admin/coupons' },
     { label: 'Live Classes',    href: '/admin/live' },
+    { label: 'Events',          href: '/admin/events' },
     { label: 'Commissions',     href: '/admin/reviews' },
   ]},
   { label: 'People', icon: 'users', children: [

@@ -30,6 +30,7 @@ export function PublicHeader() {
         <span className="flex-1" />
         <Link href="/courses" className={nav}>Courses</Link>
         <Link href="/teachers" className={nav}>Teachers</Link>
+        <Link href="/events" className={nav}>Events</Link>
         <Link href="/students" className={nav}>For students</Link>
         <Link href="/teach" className={nav}>For tutors</Link>
         <Link href="/schools" className={nav}>For schools</Link>

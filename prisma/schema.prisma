@@ -67,6 +67,9 @@ model UserProfile {
   agreementIp          String?
   certificates         Certificate[]
   teacherCohorts       Cohort[]                 @relation("TeacherCohorts")
+  hostedEvents         LiveEvent[]              @relation("EventHost")
+  eventRegistrations   EventRegistration[]
+  eventQuestions       EventQuestion[]
   cohorts              CohortRoster[]
   discussionPosts      CourseDiscussionPost[]
   courseEnrollments    CourseEnrollment[]
@@ -2093,4 +2096,119 @@ model UserAuthenticator {
   lastStep    Int?
   createdAt   DateTime    @default(now())
   user        UserProfile @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+/// A live event (webinar, open class, briefing): open to anyone who registers, not tied to a cohort
+model LiveEvent {
+  id            String              @id @default(uuid())
+  /// In the public link: /events/<slug>
+  slug          String              @unique
+  title         String
+  /// One line under the title
+  summary       String?
+  /// What people get from it: one point per line
+  outcomes      String?
+  programmeId   String?
+  subjectId     String?
+  startsAt      DateTime
+  durationMins  Int                 @default(60)
+  /// Places; null = no limit. Registration closes when full
+  capacity      Int?
+  /// Who may register: PUBLIC (anyone, an account is made at sign-up) or STUDENTS (signed-in students only)
+  access        String              @default("PUBLIC")
+  /// DRAFT → PUBLISHED → LIVE → ENDED, or CANCELLED
+  status        String              @default("DRAFT")
+  hostId        String
+  host          UserProfile         @relation("EventHost", fields: [hostId], references: [id])
+  dailyRoomUrl  String?
+  /// Daily cloud recording, linked by its webhook
+  recordingId   String?
+  whiteboardSnapshot String?
+  startedAt     DateTime?
+  endedAt       DateTime?
+  /// Reminders already sent, so each goes once
+  remindedDayAt DateTime?
+  remindedSoonAt DateTime?
+  createdById   String?
+  createdAt     DateTime            @default(now())
+  updatedAt     DateTime            @updatedAt
+  speakers      EventSpeaker[]
+  registrations EventRegistration[]
+  questions     EventQuestion[]
+  polls         EventPoll[]
+
+  @@index([status, startsAt])
+}
+
+/// Someone shown on the event page; a co-host with a portal account can run the stage with the host
+model EventSpeaker {
+  id        String    @id @default(uuid())
+  eventId   String
+  /// Their portal account, when they have one (needed to co-host)
+  userId    String?
+  name      String
+  title     String?
+  cohost    Boolean   @default(false)
+  sortOrder Int       @default(0)
+  event     LiveEvent @relation(fields: [eventId], references: [id], onDelete: Cascade)
+}
+
+model EventRegistration {
+  id        String      @id @default(uuid())
+  eventId   String
+  userId    String
+  createdAt DateTime    @default(now())
+  /// First time they were in the room
+  joinedAt  DateTime?
+  event     LiveEvent   @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user      UserProfile @relation(fields: [userId], references: [id])
+
+  @@unique([eventId, userId])
+}
+
+model EventQuestion {
+  id        String              @id @default(uuid())
+  eventId   String
+  userId    String
+  body      String
+  /// OPEN, ANSWERED or HIDDEN (by a host)
+  status    String              @default("OPEN")
+  /// Shown on screen by the host
+  spotlight Boolean             @default(false)
+  /// A written answer from a host
+  answer    String?
+  createdAt DateTime            @default(now())
+  event     LiveEvent           @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user      UserProfile         @relation(fields: [userId], references: [id])
+  votes     EventQuestionVote[]
+
+  @@index([eventId])
+}
+
+model EventQuestionVote {
+  questionId String
+  userId     String
+  question   EventQuestion @relation(fields: [questionId], references: [id], onDelete: Cascade)
+
+  @@id([questionId, userId])
+}
+
+model EventPoll {
+  id        String          @id @default(uuid())
+  eventId   String
+  question  String
+  options   String[]
+  open      Boolean         @default(true)
+  createdAt DateTime        @default(now())
+  event     LiveEvent       @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  votes     EventPollVote[]
+}
+
+model EventPollVote {
+  pollId String
+  userId String
+  choice Int
+  poll   EventPoll @relation(fields: [pollId], references: [id], onDelete: Cascade)
+
+  @@id([pollId, userId])
 }
