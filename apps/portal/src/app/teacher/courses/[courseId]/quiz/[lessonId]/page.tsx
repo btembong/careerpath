@@ -1,7 +1,6 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { useParams } from 'next/navigation';
-import Link from 'next/link';
+import { useParams, usePathname } from 'next/navigation';
 import { notify } from '@/lib/notify';
 import { Topbar } from '@/components/layout/Topbar';
 import { Card } from '@/components/ui/Card';
@@ -11,10 +10,11 @@ import { SkeletonTopbar } from '@/components/ui/Skeleton';
 import api from '@/lib/api';
 
 interface Option { id: string; text: string; }
+type QType = 'MCQ' | 'SHORT_ANSWER' | 'WRITTEN';
 interface Question {
-  id: string; questionText: string; type: 'MCQ' | 'WRITTEN';
+  id: string; questionText: string; type: QType | string;
   options: Option[] | null; correctAnswer: string; explanation: string | null;
-  sortOrder: number; videoAtSec?: number | null;
+  sortOrder: number; videoAtSec?: number | null; points?: number; imageUrl?: string | null; wpQuestionId?: number | null;
 }
 interface QuizConfig {
   passMark: number | null; timeLimitSecs: number | null;
@@ -22,6 +22,12 @@ interface QuizConfig {
   /** QUIZ = graded quiz; VIDEO/TEXT = practice questions under the lesson */
   type: string;
 }
+/** What the save sends to the API, for a new question or an edited one */
+interface QuestionBody { questionText: string; type: QType; options: Option[] | null; correctAnswer: string; explanation: string | null; points: number; videoAtSec?: number | null }
+
+const LETTERS = 'abcdefgh';
+const TYPE_LABEL: Record<string, string> = { MCQ: 'Multiple choice', SHORT_ANSWER: 'Short answer', WRITTEN: 'Written' };
+const EDITABLE = new Set<string>(['MCQ', 'SHORT_ANSWER', 'WRITTEN']);
 
 function fmtAt(s: number) { return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 /** "2:15" or "135" → seconds; '' → null; anything else → NaN */
@@ -34,17 +40,13 @@ function parseAt(v: string): number | null {
   return (+(m[1] ?? 0)) * 3600 + +m[2] * 60 + +m[3];
 }
 
-const EMPTY_OPTIONS: Option[] = [
-  { id: 'a', text: '' }, { id: 'b', text: '' },
-  { id: 'c', text: '' }, { id: 'd', text: '' },
-];
-
 export default function QuizBuilderPage() {
   const { courseId, lessonId } = useParams<{ courseId: string; lessonId: string }>();
+  // Admins reach this page at /admin/courses/…: links stay in their area
+  const area = (usePathname() ?? '').startsWith('/admin') ? '/admin/courses' : '/teacher/courses';
   const [questions, setQuestions] = useState<Question[]>([]);
   const [config,    setConfig]    = useState<QuizConfig | null>(null);
   const [loading,   setLoading]   = useState(true);
-  const [saving,      setSaving]      = useState(false);
   const [editId,      setEditId]      = useState<string | null>(null);
   const [showAdd,     setShowAdd]     = useState(false);
   const [confirmDel,  setConfirmDel]  = useState<string | null>(null); // questionId to delete
@@ -56,14 +58,6 @@ export default function QuizBuilderPage() {
   const [cfgShuffle,    setCfgShuffle]    = useState(false);
   const [savingCfg,     setSavingCfg]     = useState(false);
 
-  // New question form
-  const [qType,    setQType]    = useState<'MCQ' | 'WRITTEN'>('MCQ');
-  const [qText,    setQText]    = useState('');
-  const [qOptions, setQOptions] = useState<Option[]>(EMPTY_OPTIONS.map(o => ({ ...o })));
-  const [qCorrect, setQCorrect] = useState('a');
-  const [qExpl,    setQExpl]    = useState('');
-  const [qAt,      setQAt]      = useState('');
-  const [addingQ,  setAddingQ]  = useState(false);
   const [generating, setGenerating] = useState(false);
   const [genMsg,     setGenMsg]     = useState('');
 
@@ -89,7 +83,6 @@ export default function QuizBuilderPage() {
     const lesson = course.modules?.flatMap((m: any) => m.lessons)?.find((l: any) => l.id === lessonId);
     if (lesson) {
       setConfig({ passMark: lesson.passMark, timeLimitSecs: lesson.timeLimitSecs, maxAttempts: lesson.maxAttempts, shuffleQuestions: lesson.shuffleQuestions, title: lesson.title, type: lesson.type });
-      if (lesson.type !== 'QUIZ') setQType('MCQ'); // practice is auto-marked
       setCfgPassMark(lesson.passMark != null ? String(lesson.passMark) : '');
       setCfgTimeLimit(lesson.timeLimitSecs != null ? String(Math.round(lesson.timeLimitSecs / 60)) : '');
       setCfgMaxAttempts(String(lesson.maxAttempts ?? 0));
@@ -99,6 +92,7 @@ export default function QuizBuilderPage() {
 
   useEffect(() => {
     load().catch(() => notify.error('Failed to load')).finally(() => setLoading(false));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [courseId, lessonId]);
 
   async function saveConfig() {
@@ -116,33 +110,18 @@ export default function QuizBuilderPage() {
     finally { setSavingCfg(false); }
   }
 
-  async function addQuestion(e: React.FormEvent) {
-    e.preventDefault();
-    const videoAtSec = config?.type === 'VIDEO' ? parseAt(qAt) : null;
-    if (Number.isNaN(videoAtSec)) { notify.error('Use mm:ss for the video moment, e.g. 2:15'); return; }
-    setAddingQ(true);
-    try {
-      const options = qType === 'MCQ'
-        ? qOptions.filter(o => o.text.trim()).map(o => ({ id: o.id, text: o.text.trim() }))
-        : null;
-      await api.post(`/platform-courses/${courseId}/lessons/${lessonId}/questions`, {
-        questionText: qText.trim(),
-        type: qType,
-        options,
-        correctAnswer: qType === 'MCQ' ? qCorrect : '',
-        explanation: qExpl.trim() || undefined,
-        ...(config?.type === 'VIDEO' && { videoAtSec }),
-      });
-      notify.success('Question added');
-      setQText(''); setQOptions(EMPTY_OPTIONS.map(o => ({ ...o }))); setQCorrect('a'); setQExpl(''); setQAt('');
-      setShowAdd(false);
-      await load();
-    } catch (err: any) { notify.error(err?.response?.data?.message ?? 'Failed'); }
-    finally { setAddingQ(false); }
+  async function addQuestion(body: QuestionBody) {
+    await api.post(`/platform-courses/${courseId}/lessons/${lessonId}/questions`, body);
+    notify.success('Question added');
+    setShowAdd(false);
+    await load();
   }
 
-  async function deleteQuestion(id: string) {
-    setConfirmDel(id);
+  async function saveQuestion(id: string, body: QuestionBody) {
+    await api.patch(`/platform-courses/${courseId}/lessons/${lessonId}/questions/${id}`, body);
+    notify.success('Question saved');
+    setEditId(null);
+    await load();
   }
 
   async function executeDeleteQuestion(id: string) {
@@ -165,8 +144,9 @@ export default function QuizBuilderPage() {
   );
 
   const isPractice = config.type !== 'QUIZ';
-  const mcqCount = questions.filter(q => q.type === 'MCQ').length;
+  const autoCount = questions.filter(q => q.type === 'MCQ' || q.type === 'SHORT_ANSWER').length;
   const writtenCount = questions.filter(q => q.type === 'WRITTEN').length;
+  const imported = questions.some(q => q.wpQuestionId != null);
 
   return (
     <>
@@ -174,7 +154,7 @@ export default function QuizBuilderPage() {
       <Topbar
         title={`${isPractice ? 'Practice' : 'Quiz'}: ${config.title}`}
         subtitle={`${questions.length} question${questions.length !== 1 ? 's' : ''}`}
-        backHref={`/teacher/courses/${courseId}/builder`}
+        backHref={`${area}/${courseId}/builder`}
         backLabel="Builder"
       />
 
@@ -189,6 +169,12 @@ export default function QuizBuilderPage() {
               {config.type === 'VIDEO' ? ', and add the video moment that explains each one.' : '.'}
             </p>
           </Card>
+        )}
+
+        {imported && (
+          <p className="rounded-xl border border-cloud bg-white px-4 py-3 text-xs leading-relaxed text-royal/70">
+            These questions came from the WordPress site. Edit them here as you like. If the course is imported again later, the import stops and lists what you changed, so your edits aren’t overwritten without asking.
+          </p>
         )}
 
         {/* Quiz Config */}
@@ -230,8 +216,8 @@ export default function QuizBuilderPage() {
         <div className="grid grid-cols-3 gap-3">
           {[
             { label: 'Total questions', value: questions.length },
-            { label: 'Multiple choice', value: mcqCount },
-            { label: 'Written', value: writtenCount },
+            { label: 'Marked automatically', value: autoCount },
+            { label: 'Marked by the teacher', value: writtenCount },
           ].map(s => (
             <div key={s.label} className="bg-white rounded-xl border border-cloud px-4 py-3 text-center">
               <p className="text-2xl font-black text-navy">{s.value}</p>
@@ -244,23 +230,37 @@ export default function QuizBuilderPage() {
         {questions.length > 0 && (
           <div className="space-y-3">
             <p className="text-[10px] font-bold uppercase tracking-widest text-azure">Questions</p>
-            {questions.map((q, idx) => (
+            {questions.map((q, idx) => editId === q.id ? (
+              <Card key={q.id} padding="md" className="border-azure border">
+                <p className="text-[10px] font-bold uppercase tracking-widest text-azure mb-4">Edit question {idx + 1}</p>
+                <QuestionForm initial={q} isPractice={isPractice} lessonType={config.type} saveLabel="Save question"
+                  onSave={body => saveQuestion(q.id, body)} onCancel={() => setEditId(null)} />
+              </Card>
+            ) : (
               <Card key={q.id} padding="md">
                 <div className="flex items-start gap-3">
                   <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-lg bg-azure/10 text-[11px] font-black text-azure">{idx + 1}</span>
                   <div className="flex-1 min-w-0 space-y-2">
                     <div className="flex items-start justify-between gap-2">
-                      <p className="text-sm font-semibold text-navy">{q.questionText}</p>
-                      <div className="flex gap-1.5 flex-shrink-0">
-                        <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${q.type === 'MCQ' ? 'bg-azure/10 text-azure' : 'bg-amber-100 text-amber-700'}`}>
-                          {q.type === 'MCQ' ? 'MCQ' : 'Written'}
+                      <p className="whitespace-pre-line text-sm font-semibold text-navy">{q.questionText}</p>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${q.type === 'WRITTEN' ? 'bg-amber-100 text-amber-700' : 'bg-azure/10 text-azure'}`}>
+                          {TYPE_LABEL[q.type] ?? q.type}
                         </span>
-                        <button onClick={() => deleteQuestion(q.id)}
+                        {(q.points ?? 1) > 1 && <span className="text-[10px] font-semibold text-royal/50">{q.points} marks</span>}
+                        {EDITABLE.has(q.type) && (
+                          <button onClick={() => { setEditId(q.id); setShowAdd(false); }} aria-label={`Edit question ${idx + 1}`}
+                            className="rounded-lg p-1 text-royal/40 hover:text-azure transition">
+                            <Icon name="edit" size={12} />
+                          </button>
+                        )}
+                        <button onClick={() => setConfirmDel(q.id)} aria-label={`Delete question ${idx + 1}`}
                           className="rounded-lg p-1 text-royal/30 hover:text-red-500 transition">
                           <Icon name="trash" size={12} />
                         </button>
                       </div>
                     </div>
+                    {q.imageUrl && <img src={q.imageUrl} alt="" className="max-h-40 rounded-lg border border-cloud" />}
                     {q.type === 'MCQ' && q.options && (
                       <div className="grid grid-cols-2 gap-1.5">
                         {(q.options as Option[]).map(opt => (
@@ -271,6 +271,12 @@ export default function QuizBuilderPage() {
                           </div>
                         ))}
                       </div>
+                    )}
+                    {q.type === 'SHORT_ANSWER' && q.correctAnswer && (
+                      <p className="text-xs text-emerald-600 font-semibold">Expected answer: {q.correctAnswer}</p>
+                    )}
+                    {q.type === 'WRITTEN' && q.correctAnswer && (
+                      <p className="text-xs text-royal/60">Model answer for the teacher: {q.correctAnswer}</p>
                     )}
                     {q.explanation && (
                       <p className="text-[11px] text-royal/50 italic">💡 {q.explanation}</p>
@@ -289,77 +295,13 @@ export default function QuizBuilderPage() {
         {showAdd ? (
           <Card padding="md" className="border-azure border">
             <p className="text-[10px] font-bold uppercase tracking-widest text-azure mb-4">Add Question</p>
-            <form onSubmit={addQuestion} className="space-y-4">
-              {/* Type toggle (quizzes only — practice is multiple choice) */}
-              {!isPractice && <div className="flex gap-2">
-                {(['MCQ', 'WRITTEN'] as const).map(t => (
-                  <button key={t} type="button"
-                    onClick={() => setQType(t)}
-                    className={`flex-1 rounded-xl border py-2 text-xs font-semibold transition ${qType === t ? 'border-azure bg-azure/10 text-azure' : 'border-cloud text-navy/60 hover:bg-cloud'}`}>
-                    {t === 'MCQ' ? '⚪ Multiple Choice' : '✏️ Written / Essay'}
-                  </button>
-                ))}
-              </div>}
-
-              {/* Question text */}
-              <div>
-                <label className="text-[10px] font-semibold text-royal/50 uppercase tracking-wider block mb-1">Question *</label>
-                <textarea value={qText} onChange={e => setQText(e.target.value)} required rows={3}
-                  placeholder="Enter the question text…"
-                  className="w-full rounded-lg border border-cloud px-3 py-2 text-sm text-navy focus:outline-none focus:border-azure resize-none" />
-              </div>
-
-              {/* MCQ options */}
-              {qType === 'MCQ' && (
-                <div className="space-y-2">
-                  <label className="text-[10px] font-semibold text-royal/50 uppercase tracking-wider block">Answer options *</label>
-                  {qOptions.map(opt => (
-                    <div key={opt.id} className="flex items-center gap-2">
-                      <button type="button"
-                        onClick={() => setQCorrect(opt.id)}
-                        className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 font-bold text-[10px] transition ${qCorrect === opt.id ? 'border-azure bg-azure text-white' : 'border-cloud text-royal/40'}`}>
-                        {opt.id.toUpperCase()}
-                      </button>
-                      <input
-                        value={opt.text}
-                        onChange={e => setQOptions(prev => prev.map(o => o.id === opt.id ? { ...o, text: e.target.value } : o))}
-                        placeholder={`Option ${opt.id.toUpperCase()}…`}
-                        className="flex-1 rounded-lg border border-cloud px-3 py-1.5 text-sm text-navy focus:outline-none focus:border-azure placeholder:text-royal/30"
-                      />
-                      {qCorrect === opt.id && <span className="text-[10px] font-bold text-azure flex-shrink-0">✓ Correct</span>}
-                    </div>
-                  ))}
-                  <p className="text-[10px] text-royal/40">Click a letter to mark the correct answer.</p>
-                </div>
-              )}
-
-              {/* Explanation */}
-              <div>
-                <label className="text-[10px] font-semibold text-royal/50 uppercase tracking-wider block mb-1">Explanation (shown after submission)</label>
-                <input value={qExpl} onChange={e => setQExpl(e.target.value)}
-                  placeholder="Optional — explain why this is the correct answer…"
-                  className="w-full rounded-lg border border-cloud px-3 py-2 text-sm text-navy focus:outline-none focus:border-azure placeholder:text-royal/30" />
-              </div>
-
-              {config.type === 'VIDEO' && (
-                <div className="max-w-[220px]">
-                  <label className="text-[10px] font-semibold text-royal/50 uppercase tracking-wider block mb-1">Explained in the video at</label>
-                  <input value={qAt} onChange={e => setQAt(e.target.value)} placeholder="mm:ss, e.g. 2:15"
-                    className="w-full rounded-lg border border-cloud px-3 py-2 text-sm text-navy focus:outline-none focus:border-azure placeholder:text-royal/30" />
-                  <p className="text-[10px] text-royal/40 mt-1">Students who get it wrong can jump straight there.</p>
-                </div>
-              )}
-
-              <div className="flex gap-2">
-                <Button type="submit" size="sm" loading={addingQ}>Add question</Button>
-                <Button type="button" size="sm" variant="secondary" onClick={() => setShowAdd(false)}>Cancel</Button>
-              </div>
-            </form>
+            <QuestionForm initial={null} isPractice={isPractice} lessonType={config.type} saveLabel="Add question"
+              onSave={addQuestion} onCancel={() => setShowAdd(false)} />
           </Card>
         ) : (
           <div className="space-y-2">
             <div className="grid gap-2 sm:grid-cols-2">
-              <button onClick={() => setShowAdd(true)}
+              <button onClick={() => { setShowAdd(true); setEditId(null); }}
                 className="flex items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-cloud py-5 text-sm font-semibold text-royal/50 hover:border-azure hover:text-azure transition">
                 <Icon name="add" size={16} /> Add question
               </button>
@@ -389,5 +331,151 @@ export default function QuizBuilderPage() {
       </div>
     )}
     </>
+  );
+}
+
+const field = 'w-full rounded-lg border border-cloud px-3 py-2 text-sm text-navy focus:outline-none focus:border-azure placeholder:text-royal/30';
+const small = 'text-[10px] font-semibold text-royal/50 uppercase tracking-wider block mb-1';
+
+/** One question's form, for adding a new one or editing one (imported questions included) */
+function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCancel }: {
+  initial: Question | null; isPractice: boolean; lessonType: string; saveLabel: string;
+  onSave: (body: QuestionBody) => Promise<void>; onCancel: () => void;
+}) {
+  const startOptions = initial?.type === 'MCQ' && initial.options?.length
+    ? initial.options.map(o => ({ id: o.id, text: o.text }))
+    : LETTERS.slice(0, 4).split('').map(id => ({ id, text: '' }));
+  const [type, setType] = useState<QType>(isPractice ? 'MCQ' : ((initial && EDITABLE.has(initial.type) ? initial.type : 'MCQ') as QType));
+  const [text, setText] = useState(initial?.questionText ?? '');
+  const [options, setOptions] = useState<Option[]>(startOptions);
+  const [correct, setCorrect] = useState(initial?.type === 'MCQ' ? initial.correctAnswer : 'a');
+  const [answer, setAnswer] = useState(initial && initial.type !== 'MCQ' ? initial.correctAnswer ?? '' : '');
+  const [explanation, setExplanation] = useState(initial?.explanation ?? '');
+  const [points, setPoints] = useState(String(initial?.points ?? 1));
+  const [at, setAt] = useState(initial?.videoAtSec != null ? fmtAt(initial.videoAtSec) : '');
+  const [saving, setSaving] = useState(false);
+
+  // Letters stay a, b, c… in order, so removing one re-letters the rest and keeps the right answer on its choice
+  function removeOption(id: string) {
+    const kept = options.filter(o => o.id !== id);
+    const relettered = kept.map((o, i) => ({ id: LETTERS[i], text: o.text }));
+    const oldIndex = kept.findIndex(o => o.id === correct);
+    setOptions(relettered);
+    setCorrect(oldIndex >= 0 ? LETTERS[oldIndex] : 'a');
+  }
+
+  async function submit(e: React.FormEvent) {
+    e.preventDefault();
+    const videoAtSec = lessonType === 'VIDEO' ? parseAt(at) : null;
+    if (Number.isNaN(videoAtSec)) { notify.error('Use mm:ss for the video moment, e.g. 2:15'); return; }
+    const filled = options.filter(o => o.text.trim());
+    if (type === 'MCQ') {
+      if (filled.length < 2) { notify.error('Give at least two answers'); return; }
+      if (!filled.some(o => o.id === correct)) { notify.error('Mark the right answer (it can’t be an empty one)'); return; }
+    }
+    if (type === 'SHORT_ANSWER' && !answer.trim()) { notify.error('Write the expected answer'); return; }
+    const marks = Math.round(Number(points));
+    if (!Number.isFinite(marks) || marks < 1 || marks > 100) { notify.error('Marks must be 1 to 100'); return; }
+    setSaving(true);
+    try {
+      await onSave({
+        questionText: text.trim(),
+        type,
+        options: type === 'MCQ' ? filled.map(o => ({ id: o.id, text: o.text.trim() })) : null,
+        correctAnswer: type === 'MCQ' ? correct : answer.trim(),
+        explanation: explanation.trim() || null,
+        points: marks,
+        ...(lessonType === 'VIDEO' && { videoAtSec }),
+      });
+    } catch (err: any) { notify.error(err?.response?.data?.message ?? 'Could not save the question'); }
+    finally { setSaving(false); }
+  }
+
+  return (
+    <form onSubmit={submit} className="space-y-4">
+      {!isPractice && (
+        <div className="flex gap-2">
+          {(['MCQ', 'SHORT_ANSWER', 'WRITTEN'] as const).map(t => (
+            <button key={t} type="button" onClick={() => setType(t)}
+              className={`flex-1 rounded-xl border py-2 text-xs font-semibold transition ${type === t ? 'border-azure bg-azure/10 text-azure' : 'border-cloud text-navy/60 hover:bg-cloud'}`}>
+              {TYPE_LABEL[t]}
+            </button>
+          ))}
+        </div>
+      )}
+
+      <div>
+        <label className={small}>Question *</label>
+        <textarea value={text} onChange={e => setText(e.target.value)} required rows={3} placeholder="Enter the question text…" className={`${field} resize-y`} />
+        {initial?.imageUrl && <img src={initial.imageUrl} alt="" className="mt-2 max-h-32 rounded-lg border border-cloud" />}
+      </div>
+
+      {type === 'MCQ' && (
+        <div className="space-y-2">
+          <label className={small}>Answers *</label>
+          {options.map(opt => (
+            <div key={opt.id} className="flex items-center gap-2">
+              <button type="button" onClick={() => setCorrect(opt.id)} aria-label={`Mark ${opt.id.toUpperCase()} as the right answer`}
+                className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 font-bold text-[10px] transition ${correct === opt.id ? 'border-azure bg-azure text-white' : 'border-cloud text-royal/40'}`}>
+                {opt.id.toUpperCase()}
+              </button>
+              <input value={opt.text} onChange={e => setOptions(prev => prev.map(o => o.id === opt.id ? { ...o, text: e.target.value } : o))}
+                placeholder={`Answer ${opt.id.toUpperCase()}…`} className={`${field} py-1.5`} />
+              {correct === opt.id && <span className="text-[10px] font-bold text-azure flex-shrink-0">✓ Right</span>}
+              {options.length > 2 && (
+                <button type="button" onClick={() => removeOption(opt.id)} aria-label={`Remove answer ${opt.id.toUpperCase()}`} className="rounded-lg p-1 text-royal/30 hover:text-red-500">
+                  <Icon name="close" size={12} />
+                </button>
+              )}
+            </div>
+          ))}
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-[10px] text-royal/40">Click a letter to mark the right answer.</p>
+            {options.length < LETTERS.length && (
+              <button type="button" onClick={() => setOptions(prev => [...prev, { id: LETTERS[prev.length], text: '' }])} className="text-xs font-bold text-azure">+ Add an answer</button>
+            )}
+          </div>
+        </div>
+      )}
+
+      {type === 'SHORT_ANSWER' && (
+        <div>
+          <label className={small}>Expected answer *</label>
+          <input value={answer} onChange={e => setAnswer(e.target.value)} placeholder="The word or number students should give" className={field} />
+          <p className="text-[10px] text-royal/40 mt-1">Marked automatically; capitals and extra spaces don’t matter. More than one right answer? Separate them with |, e.g. photosynthesis|photo-synthesis</p>
+        </div>
+      )}
+
+      {type === 'WRITTEN' && (
+        <div>
+          <label className={small}>Model answer for the teacher (optional)</label>
+          <textarea value={answer} onChange={e => setAnswer(e.target.value)} rows={2} placeholder="What a good answer includes; students don’t see this" className={`${field} resize-y`} />
+        </div>
+      )}
+
+      <div className="grid gap-3 sm:grid-cols-[1fr_120px]">
+        <div>
+          <label className={small}>Explanation (shown after submission)</label>
+          <input value={explanation} onChange={e => setExplanation(e.target.value)} placeholder="Why this is the right answer…" className={field} />
+        </div>
+        <div>
+          <label className={small}>Marks</label>
+          <input type="number" min={1} max={100} value={points} onChange={e => setPoints(e.target.value)} className={field} />
+        </div>
+      </div>
+
+      {lessonType === 'VIDEO' && (
+        <div className="max-w-[220px]">
+          <label className={small}>Explained in the video at</label>
+          <input value={at} onChange={e => setAt(e.target.value)} placeholder="mm:ss, e.g. 2:15" className={field} />
+          <p className="text-[10px] text-royal/40 mt-1">Students who get it wrong can jump straight there.</p>
+        </div>
+      )}
+
+      <div className="flex gap-2">
+        <Button type="submit" size="sm" loading={saving}>{saveLabel}</Button>
+        <Button type="button" size="sm" variant="secondary" onClick={onCancel}>Cancel</Button>
+      </div>
+    </form>
   );
 }

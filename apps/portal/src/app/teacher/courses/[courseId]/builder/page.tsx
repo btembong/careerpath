@@ -87,6 +87,8 @@ function SortableLesson({
 }) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } =
     useSortable({ id: lesson.id });
+  // Admins use this builder at /admin/courses/…: their links stay there (the teacher area turns admins away)
+  const area = (usePathname() ?? '').startsWith('/admin') ? '/admin/courses' : '/teacher/courses';
 
   return (
     <div
@@ -196,14 +198,14 @@ function SortableLesson({
           <div className="flex items-center gap-1.5 flex-shrink-0">
             {lesson.type === 'QUIZ' && (
               <Link
-                href={`/teacher/courses/${courseId}/quiz/${lesson.id}`}
+                href={`${area}/${courseId}/quiz/${lesson.id}`}
                 className="rounded-lg border border-azure/40 bg-azure/10 px-2 py-1 text-[10px] font-bold text-azure hover:bg-azure hover:text-white transition">
                 Questions
               </Link>
             )}
             {(lesson.type === 'VIDEO' || lesson.type === 'TEXT') && (
               <Link
-                href={`/teacher/courses/${courseId}/quiz/${lesson.id}`}
+                href={`${area}/${courseId}/quiz/${lesson.id}`}
                 title="Auto-marked practice questions shown under this lesson"
                 className="rounded-lg border border-cloud px-2 py-1 text-[10px] font-bold text-royal/70 hover:border-azure hover:text-azure transition">
                 Practice
