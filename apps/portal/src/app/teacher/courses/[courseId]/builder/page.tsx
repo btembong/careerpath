@@ -852,9 +852,9 @@ export default function CourseBuilderPage() {
           </p>
           <p className="text-xs text-royal/60 mb-5">
             {confirming.type === 'module'
-              ? 'This will permanently delete the module and all its lessons.'
+              ? 'This permanently deletes the module and all its lessons, with students’ progress on them. Quiz questions students have answered stay in the question bank, so past scores keep them.'
               : confirming.type === 'lesson'
-              ? 'This lesson will be permanently removed.'
+              ? 'This permanently removes the lesson and students’ progress on it. If it’s a quiz, questions students have answered stay in the question bank, so past scores keep them.'
               : 'Once submitted, the course will be locked for editing until the review is complete.'}
           </p>
           <div className="flex gap-2">

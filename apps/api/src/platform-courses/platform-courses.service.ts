@@ -391,7 +391,28 @@ export class PlatformCoursesService {
 
   async deleteModule(courseId: string, moduleId: string, actor: UserProfile) {
     await this.assertCourseAccess(courseId, actor);
-    return this.prisma.courseModule.delete({ where: { id: moduleId } });
+    const mod = await this.prisma.courseModule.findFirst({ where: { id: moduleId, courseId }, select: { id: true, lessons: { select: { id: true } } } });
+    if (!mod) throw new NotFoundException('Module not found in this course');
+    return this.prisma.$transaction(async tx => {
+      await this.removeLessons(tx, mod.lessons.map(l => l.id));
+      return tx.courseModule.delete({ where: { id: moduleId } });
+    });
+  }
+
+  /**
+   * What goes with deleted lessons. Students' progress on them is removed (it would block the delete).
+   * Quiz questions nobody has answered go; answered ones stay in the course's question bank, unlinked,
+   * so past quiz scores keep their questions. Notes, bookmarks, files and practice attempts go with the lesson.
+   */
+  private async removeLessons(tx: Prisma.TransactionClient, lessonIds: string[]) {
+    if (!lessonIds.length) return;
+    await tx.lessonProgress.deleteMany({ where: { lessonId: { in: lessonIds } } });
+    const questions = await tx.questionBank.findMany({ where: { lessonId: { in: lessonIds } }, select: { id: true, _count: { select: { attemptAnswers: true } } } });
+    const answered = questions.filter(q => q._count.attemptAnswers > 0).map(q => q.id);
+    const unused = questions.filter(q => q._count.attemptAnswers === 0).map(q => q.id);
+    if (unused.length) await tx.questionBank.deleteMany({ where: { id: { in: unused } } });
+    if (answered.length) await tx.questionBank.updateMany({ where: { id: { in: answered } }, data: { lessonId: null } });
+    await tx.lesson.deleteMany({ where: { id: { in: lessonIds } } });
   }
 
   // ── Lessons ───────────────────────────────────────────────
@@ -461,7 +482,11 @@ export class PlatformCoursesService {
 
   async deleteLesson(courseId: string, lessonId: string, actor: UserProfile) {
     await this.assertCourseAccess(courseId, actor);
-    return this.prisma.lesson.delete({ where: { id: lessonId } });
+    // Only a lesson of this course: access to one course must not reach another's lessons
+    const lesson = await this.prisma.lesson.findFirst({ where: { id: lessonId, module: { courseId } }, select: { id: true } });
+    if (!lesson) throw new NotFoundException('Lesson not found in this course');
+    await this.prisma.$transaction(tx => this.removeLessons(tx, [lessonId]));
+    return { deleted: true };
   }
 
   /**
