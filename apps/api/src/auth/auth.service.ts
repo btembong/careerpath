@@ -4,6 +4,7 @@ import { SessionsService } from './sessions.service';
 import { AuthenticatorService } from './authenticator.service';
 import { TutorAgreementService } from './tutor-agreement.service';
 import { AuditService } from '../audit/audit.service';
+import { decodeEntities } from '../course-admin/wp-text';
 import {
   Injectable,
   ConflictException,
@@ -174,9 +175,10 @@ export class AuthService {
           email: dto.email,
           role: wpDerivedRole,
           approvalStatus: ApprovalStatus.APPROVED,
-          firstName: wpUser.first_name || null,
-          lastName: wpUser.last_name || null,
-          name: wpUser.name || null,
+          // WordPress sends names HTML-encoded ("Chemistry &amp; Maths"): store them as plain text
+          firstName: wpUser.first_name ? decodeEntities(wpUser.first_name) : null,
+          lastName: wpUser.last_name ? decodeEntities(wpUser.last_name) : null,
+          name: wpUser.name ? decodeEntities(wpUser.name) : null,
           avatarUrl,
         },
       });
@@ -577,7 +579,7 @@ export class AuthService {
             data: {
               signupSource: 'website', wpUserId: wpUser.id, email: wpUser.email.trim().toLowerCase(),
               role: portalRoleFromWp(wpUser.roles ?? []) as UserRole, approvalStatus: ApprovalStatus.APPROVED,
-              firstName: wpUser.first_name || null, lastName: wpUser.last_name || null, name: wpUser.name || null,
+              firstName: wpUser.first_name ? decodeEntities(wpUser.first_name) : null, lastName: wpUser.last_name ? decodeEntities(wpUser.last_name) : null, name: wpUser.name ? decodeEntities(wpUser.name) : null,
               avatarUrl: wpUser.avatar_urls?.['96'] ?? wpUser.avatar_urls?.['48'] ?? null,
             },
           });
