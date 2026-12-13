@@ -7,6 +7,8 @@ import { minorToMajor } from '@cpa/shared';
 import { Topbar } from '@/components/layout/Topbar';
 import api from '@/lib/api';
 import { CourseCover } from '@/components/courses/CourseCover';
+import { EventHero } from '@/components/events/EventHero';
+import { useReviewArea } from '@/lib/review-area';
 
 interface Item {
   courseId: string; title: string; courseStatus: string; programme: string | null; teacher: string;
@@ -29,6 +31,7 @@ const waited = (d: string | null) => {
 export default function ReviewerDashboard() {
   const [d, setD] = useState<Overview | null>(null);
   const [tab, setTab] = useState<'queue' | 'done'>('queue');
+  const area = useReviewArea();
   useEffect(() => { api.get('/reviewer/overview').then(r => setD(r.data)).catch(() => setD({ stats: { toReview: 0, oldestWaitDays: null, reviewed: 0, avgReviewDays: null, earned: [] }, queue: [], history: [] })); }, []);
 
   const s = d?.stats;
@@ -37,9 +40,22 @@ export default function ReviewerDashboard() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <Topbar title="Review queue" subtitle="Courses waiting for your subject review" />
+      <Topbar title={area.teacher ? 'Reviews' : 'Review queue'} subtitle={area.teacher ? 'Other teachers’ courses and questions to check before students see them' : 'Courses waiting for your subject review'}
+        actions={area.teacher ? <div className="flex gap-2"><Link href={area.questions} className="inline-flex h-9 items-center rounded-md border border-line px-3 text-[13px] font-semibold text-navy hover:bg-subtle">Questions</Link><Link href={area.courses} className="inline-flex h-9 items-center rounded-md border border-line px-3 text-[13px] font-semibold text-navy hover:bg-subtle">All my review courses</Link></div> : undefined} />
       <div className="flex flex-col gap-5 p-4 lg:px-7 lg:py-6">
-        <DashboardHero />
+        {/* The teacher dashboard's hero is about marking; here it's about reviewing */}
+        {area.teacher ? (
+          <EventHero
+            eyebrow={d ? (d.queue.length ? `${d.queue.length} course${d.queue.length === 1 ? '' : 's'} waiting` : 'Nothing waiting') : 'Reviews'}
+            lead="Check a course," accent="earn on every sale."
+            sub={d?.queue[0] ? `“${d.queue[0].title}” by ${d.queue[0].teacher} is next. Approve it, or send it back with notes.` : 'Courses an admin assigns you appear here when their teacher sends them for review. Questions on those courses wait under Questions.'}
+            primary={d?.queue[0] ? { label: 'Start reviewing', href: area.course(d.queue[0].courseId) } : { label: 'Questions to review', href: area.questions }}
+            cards={[
+              { icon: '%', title: 'Your share', body: 'of each sale of the courses you approve' },
+              { icon: '✓', title: d ? `${d.stats.reviewed} reviewed` : 'Reviewed', body: d?.stats.avgReviewDays != null ? `average ${d.stats.avgReviewDays} days to review` : 'your past reviews are below' },
+            ]}
+          />
+        ) : <DashboardHero />}
         <dl className="grid gap-4 [grid-template-columns:repeat(auto-fit,minmax(180px,1fr))]">
           {[
             { l: 'To review', v: s ? String(s.toReview) : '…', sub: s?.oldestWaitDays != null ? `Oldest waiting ${s.oldestWaitDays} day${s.oldestWaitDays === 1 ? '' : 's'}` : 'Nothing waiting' },
@@ -78,13 +94,13 @@ export default function ReviewerDashboard() {
               {tab === 'queue' ? <>
                 <span className={clsx('inline-flex h-6 items-center rounded px-2 text-xs font-semibold', (Date.now() - +new Date(q.submittedAt ?? Date.now())) > 3 * DAY ? 'bg-accent-soft text-navy' : 'border border-line bg-subtle text-ink2')}>{waited(q.submittedAt)}</span>
                 {q.commissionPct != null && <span className="text-[12.5px] text-ink2">Earns {q.commissionPct}% of sales</span>}
-                <Link href={`/reviewer/courses/${q.courseId}`} className="inline-flex h-8 items-center rounded-md bg-azure-strong px-3 text-[13px] font-semibold text-on-accent">Start review</Link>
+                <Link href={area.course(q.courseId)} className="inline-flex h-8 items-center rounded-md bg-azure-strong px-3 text-[13px] font-semibold text-on-accent">Start review</Link>
               </> : <>
                 <span className={clsx('inline-flex h-6 items-center rounded px-2 text-xs font-semibold', q.decision === 'APPROVED' ? 'bg-accent-soft text-navy' : 'border border-line bg-subtle text-ink2')}>
                   {q.decision === 'APPROVED' ? 'Approved' : 'Changes asked'}
                 </span>
                 <span className="text-[12.5px] text-muted">{q.reviewedAt ? new Date(q.reviewedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : ''}</span>
-                <Link href={`/reviewer/courses/${q.courseId}`} className="inline-flex h-8 items-center rounded-md border border-line px-3 text-[13px] font-semibold text-navy hover:bg-subtle">View</Link>
+                <Link href={area.course(q.courseId)} className="inline-flex h-8 items-center rounded-md border border-line px-3 text-[13px] font-semibold text-navy hover:bg-subtle">View</Link>
               </>}
             </div>
           ))}

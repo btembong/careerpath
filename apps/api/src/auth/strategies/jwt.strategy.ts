@@ -38,7 +38,9 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     if (payload.sid && (await this.sessions.isEnded(payload.sid))) throw new UnauthorizedException();
     this.seen(user.id, user.lastSeenAt, req.headers['user-agent']);
     if (payload.sid) this.sessions.touch(payload.sid, user.id, req.headers['user-agent'], req.ip);
-    return Object.assign(user, { sid: payload.sid }); // attached as request.user
+    // A teacher who reviews, working from /teacher/reviews: the portal says so, and only counts if the switch is on
+    const actingAsReviewer = req.headers['x-acting-as'] === 'reviewer' && user.role === 'TEACHER' && user.canReview;
+    return Object.assign(user, { sid: payload.sid, actingAsReviewer }); // attached as request.user
   }
 
   /** When they last used the portal and on what, and a row for each day they did (never slows the request) */

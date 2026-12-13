@@ -2,7 +2,7 @@
 import { useEffect, useState } from 'react';
 import api from '@/lib/api';
 
-export interface MeSummary { name: string; firstName: string; avatarUrl: string | null; packageName: string | null }
+export interface MeSummary { name: string; firstName: string; avatarUrl: string | null; packageName: string | null; /** A teacher who also reviews courses */ canReview: boolean }
 
 // One request per page load, shared by the top bar and the phone menu (the sign-in token has no name or photo)
 let pending: Promise<MeSummary | null> | null = null;
@@ -11,7 +11,7 @@ function load() {
   pending ??= api.get('/auth/me').then(r => {
     const d = r.data;
     const name = d.name || [d.firstName, d.lastName].filter(Boolean).join(' ') || d.email;
-    return { name, firstName: d.firstName || String(name).split(/[\s@]/)[0], avatarUrl: d.avatarUrl ?? null, packageName: d.activePackages?.[0]?.name ?? null };
+    return { name, firstName: d.firstName || String(name).split(/[\s@]/)[0], avatarUrl: d.avatarUrl ?? null, packageName: d.activePackages?.[0]?.name ?? null, canReview: !!d.canReview };
   }).catch(() => { pending = null; return null; });
   return pending;
 }

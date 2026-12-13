@@ -683,6 +683,31 @@ export class PortalsService {
     return updated;
   }
 
+  /**
+   * A teacher who may also review other teachers' courses and questions, from Reviews in their teacher portal.
+   * Turning it off hands back the courses still waiting for their review, so an admin can reassign them.
+   */
+  async setCanReview(targetId: string, canReview: boolean) {
+    const user = await this.prisma.userProfile.findUnique({ where: { id: targetId } });
+    if (!user) throw new NotFoundException('User not found');
+    if (user.role !== UserRole.TEACHER) throw new BadRequestException('Only teachers get this switch. Reviewer accounts review already.');
+    if (user.canReview === canReview) return { canReview, handedBack: 0 };
+    await this.prisma.userProfile.update({ where: { id: targetId }, data: { canReview } });
+    let handedBack = 0;
+    if (!canReview) {
+      // Courses not yet reviewed go back to "No reviewer"; finished reviews (and what they earned) stay theirs
+      const r = await this.prisma.courseAssignment.updateMany({ where: { reviewerId: targetId, reviewStatus: 'PENDING' }, data: { reviewerId: null } });
+      handedBack = r.count;
+    }
+    const who = personName(user);
+    this.audit.record({
+      action: 'user.can-review', area: 'People', targetType: 'UserProfile', targetId, targetLabel: who,
+      summary: canReview ? `Let ${who} review other teachers’ courses` : `Stopped ${who} reviewing courses${handedBack ? ` (${handedBack} waiting course${handedBack === 1 ? '' : 's'} back to no reviewer)` : ''}`,
+      before: { canReview: user.canReview }, after: { canReview },
+    });
+    return { canReview, handedBack };
+  }
+
   async approveOrRejectTeacher(
     targetId: string,
     decision: 'approve' | 'reject',

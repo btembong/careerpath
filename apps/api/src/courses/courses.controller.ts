@@ -1,4 +1,8 @@
-import { Controller, Post, Get, Patch, Param, Body, UseGuards } from '@nestjs/common';
+import { Controller, Post, Get, Patch, Param, Body, UseGuards, ForbiddenException } from '@nestjs/common';
+import { canReview } from '../auth/reviewers';
+
+/** Reviewer accounts, admins, and teachers an admin lets review */
+const assertReviewer = (u: UserProfile) => { if (u.role !== 'ADMIN' && !canReview(u)) throw new ForbiddenException('You can’t review courses'); };
 import { ApiTags, ApiOperation, ApiBearerAuth } from '@nestjs/swagger';
 import { CoursesService } from './courses.service';
 import { AssignCourseDto } from './dto/assign-course.dto';
@@ -32,27 +36,30 @@ export class CoursesController {
   }
 
   @Get('reviewer/queue')
-  @Roles(UserRole.SUBJECT_REVIEWER, UserRole.ADMIN)
+  @Roles(UserRole.SUBJECT_REVIEWER, UserRole.TEACHER, UserRole.ADMIN)
   @ApiOperation({ summary: '[Reviewer] Courses awaiting their review' })
   getQueue(@CurrentUser() user: UserProfile) {
+    assertReviewer(user);
     return this.coursesService.getReviewerQueue(user.id);
   }
 
   @Get('reviewer/overview')
-  @Roles(UserRole.SUBJECT_REVIEWER, UserRole.ADMIN)
+  @Roles(UserRole.SUBJECT_REVIEWER, UserRole.TEACHER, UserRole.ADMIN)
   @ApiOperation({ summary: '[Reviewer] Queue, past reviews, average review time and earnings' })
   getOverview(@CurrentUser() user: UserProfile) {
+    assertReviewer(user);
     return this.coursesService.getReviewerOverview(user.id);
   }
 
   @Patch('reviewer/courses/:courseId/review')
-  @Roles(UserRole.SUBJECT_REVIEWER, UserRole.ADMIN)
+  @Roles(UserRole.SUBJECT_REVIEWER, UserRole.TEACHER, UserRole.ADMIN)
   @ApiOperation({ summary: '[Reviewer] Approve or reject a course, with notes' })
   review(
     @Param('courseId') courseId: string,
     @Body() dto: ReviewCourseDto,
     @CurrentUser() user: UserProfile,
   ) {
+    assertReviewer(user);
     return this.coursesService.reviewCourse(courseId, user, dto);
   }
 }

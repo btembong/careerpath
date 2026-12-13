@@ -76,10 +76,12 @@ export class CoursesService {
   // ── Reviewer: their queue ────────────────────────────────
 
   async getReviewerQueue(reviewerId: string) {
+    const own = (await this.prisma.platformCourse.findMany({ where: { teacherId: reviewerId }, select: { id: true } })).map(c => c.id);
     return this.prisma.courseAssignment.findMany({
       where: {
         reviewerId,
         reviewStatus: 'PENDING',
+        courseId: { notIn: own },
       },
       orderBy: { updatedAt: 'asc' },
     });
@@ -92,7 +94,8 @@ export class CoursesService {
     const now = Date.now();
     const assignments = await this.prisma.courseAssignment.findMany({ where: { reviewerId } });
     const courses = await this.prisma.platformCourse.findMany({
-      where: { id: { in: assignments.map(a => a.courseId) } },
+      // Never their own course, even if an old assignment says so
+      where: { id: { in: assignments.map(a => a.courseId) }, teacherId: { not: reviewerId } },
       select: {
         id: true, title: true, status: true,
         programme: { select: { name: true, shortName: true } },
@@ -161,6 +164,11 @@ export class CoursesService {
       assignment.reviewerId !== reviewer.id
     ) {
       throw new ForbiddenException('This course is not in your review queue');
+    }
+    // Nobody approves their own work, even if they were assigned it before the rule
+    if (reviewer.role !== UserRole.ADMIN) {
+      const own = await this.prisma.platformCourse.count({ where: { id: courseId, teacherId: reviewer.id } });
+      if (own) throw new ForbiddenException('You can’t review your own course');
     }
 
     if (dto.decision === ReviewDecision.REJECTED && !dto.notes) {

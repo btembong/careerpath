@@ -1,6 +1,7 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma, QuestionDifficulty, QuestionStatus, QuestionType, UserProfile } from '@prisma/client';
 import { PrismaService } from '../prisma/prisma.service';
+import { reviewingNow } from '../auth/reviewers';
 
 export interface QuestionInput {
   courseId: string; moduleId?: string | null; sourceLessonId?: string | null;
@@ -19,12 +20,16 @@ export class QuestionBankService {
 
   private isAdmin = (u: UserProfile) => u.role === 'ADMIN';
 
-  /** Admin sees all; a teacher their own courses; a reviewer the courses assigned to them */
+  /**
+   * Admin sees all; a teacher their own courses; a reviewer the courses assigned to them. A teacher who also reviews
+   * sees the assigned ones only while working from Reviews (reviewingNow), and their own everywhere else.
+   */
   private async courseScope(u: UserProfile): Promise<Prisma.PlatformCourseWhereInput> {
     if (this.isAdmin(u)) return {};
-    if (u.role === 'SUBJECT_REVIEWER') {
+    if (reviewingNow(u)) {
       const assigned = await this.prisma.courseAssignment.findMany({ where: { reviewerId: u.id }, select: { courseId: true } });
-      return { id: { in: assigned.map(a => a.courseId) } };
+      // Never their own course while reviewing
+      return { id: { in: assigned.map(a => a.courseId) }, teacherId: { not: u.id } };
     }
     return { teacherId: u.id };
   }
@@ -41,7 +46,8 @@ export class QuestionBankService {
   checked(dto: Partial<QuestionInput> & { courseId: string; type: QuestionType }) { return this.clean(dto); }
 
   private async assertCourse(u: UserProfile, courseId: string) {
-    const c = await this.prisma.platformCourse.findFirst({ where: { id: courseId, ...(await this.courseScope(u)) }, select: { id: true } });
+    // Both must hold: this course, and inside the person's scope (a reviewer's scope has its own id list, so it can't be spread over the id)
+    const c = await this.prisma.platformCourse.findFirst({ where: { AND: [{ id: courseId }, await this.courseScope(u)] }, select: { id: true } });
     if (!c) throw new ForbiddenException('That course isn’t yours');
   }
 
@@ -186,7 +192,7 @@ export class QuestionBankService {
       try {
         if (body.action === 'difficulty') {
           const q = await this.get(u, id);
-          const back = q.bankOnly && q.status === QuestionStatus.LIVE && !this.isAdmin(u) && u.role !== 'SUBJECT_REVIEWER';
+          const back = q.bankOnly && q.status === QuestionStatus.LIVE && !this.isAdmin(u) && !reviewingNow(u);
           await this.prisma.questionBank.update({ where: { id }, data: { difficulty: body.difficulty, ...(back ? { status: QuestionStatus.DRAFT } : {}) } });
         } else if (body.action === 'submit') await this.submitForReview(u, id);
         else if (body.action === 'delete') await this.remove(u, id);
@@ -283,7 +289,7 @@ export class QuestionBankService {
     };
     const data = await this.clean(merged);
     // A teacher's change to a live bank question is checked again before students see it
-    const back = q.bankOnly && q.status === QuestionStatus.LIVE && !this.isAdmin(u) && u.role !== 'SUBJECT_REVIEWER';
+    const back = q.bankOnly && q.status === QuestionStatus.LIVE && !this.isAdmin(u) && !reviewingNow(u);
     return this.prisma.questionBank.update({ where: { id }, data: { ...data, ...(back ? { status: QuestionStatus.DRAFT } : {}) } });
   }
 
@@ -304,6 +310,8 @@ export class QuestionBankService {
   }
 
   async decide(u: UserProfile, id: string, dto: { approve: boolean; note?: string }) {
+    // Only an admin or someone reviewing (never a teacher approving questions on their own courses)
+    if (!this.isAdmin(u) && !reviewingNow(u)) throw new ForbiddenException('Only a reviewer can approve or send back questions.');
     const q = await this.get(u, id);
     if (q.status !== QuestionStatus.IN_REVIEW && !(this.isAdmin(u) && q.status === QuestionStatus.DRAFT)) throw new BadRequestException('This question isn’t waiting for review.');
     if (!dto.approve && !dto.note?.trim()) throw new BadRequestException('Say what needs fixing.');

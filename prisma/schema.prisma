@@ -73,6 +73,8 @@ model UserProfile {
   cohorts              CohortRoster[]
   discussionPosts      CourseDiscussionPost[]
   courseEnrollments    CourseEnrollment[]
+  /// A teacher who may also review other teachers' courses and questions (Admin › Users); reviewer accounts don't need it
+  canReview            Boolean                  @default(false)
   /// For ORG_ADMIN: the organisation they run
   organisationId       String?
   organisation         Organisation?            @relation("OrgAdmins", fields: [organisationId], references: [id])

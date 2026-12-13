@@ -25,6 +25,8 @@ export default function TeacherLayout({ children }: { children: React.ReactNode 
         // Setup order: WP tutors complete their profile first, then everyone watches the orientation video
         const required = r.data?.teacherProfileComplete === false ? '/teacher/onboarding'
                        : r.data?.onboardingVideoPending ? '/teacher/welcome'
+                       // Reviews is only for teachers an admin lets review
+                       : pathname.startsWith('/teacher/reviews') && !r.data?.canReview ? '/teacher/dashboard'
                        : null;
         if (required && pathname !== required) {
           router.replace(required);

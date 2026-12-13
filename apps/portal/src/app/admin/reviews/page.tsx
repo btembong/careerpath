@@ -17,7 +17,7 @@ interface Row {
   reviewer: { id: string; name: string } | null; reviewerPct: number | null;
   review: 'PENDING' | 'APPROVED' | 'REJECTED' | null; submittedAt: string | null; reviewedAt: string | null; waitingDays: number | null;
 }
-interface Reviewer { id: string; name: string; email: string; subjects: { id: string; name: string }[] }
+interface Reviewer { id: string; name: string; email: string; subjects: { id: string; name: string }[]; /** A teacher who also reviews */ teacher?: boolean }
 interface Data {
   rows: Row[]; reviewers: Reviewer[];
   stats: { courses: number; fromWordPress: number; noReviewer: number; waiting: number; oldestWaitingDays: number | null; teacherPending: number; wrongPayee: number; defaultTeacherPct: number | null; usualReviewerPct: number | null };
@@ -154,7 +154,15 @@ function EditShares({ rows, reviewers, usualReviewerPct, defaultTeacherPct, onCl
           <label className="flex flex-col gap-1"><span className="text-[13px] font-semibold text-navy">Reviewer</span>
             <select value={reviewerId} onChange={e => setReviewerId(e.target.value)} className="input-base">
               <option value="">No reviewer</option>
-              {sorted.map(r => <option key={r.id} value={r.id}>{r.name}{r.subjects.length ? ` · ${r.subjects.map(x => x.name).join(', ')}` : ''}</option>)}
+              {/* Reviewer accounts, then teachers who also review; a course's own teacher can't review it */}
+              {([['Reviewers', sorted.filter(r => !r.teacher)], ['Teachers who review', sorted.filter(r => r.teacher)]] as [string, Reviewer[]][]).filter(([, list]) => list.length).map(([label, list]) => (
+                <optgroup key={label} label={label}>
+                  {list.map(r => {
+                    const own = (rows ?? []).some(c => c.teacher?.id === r.id);
+                    return <option key={r.id} value={r.id} disabled={own}>{r.name}{r.subjects.length ? ` · ${r.subjects.map(x => x.name).join(', ')}` : ''}{own ? ' · can’t review their own course' : ''}</option>;
+                  })}
+                </optgroup>
+              ))}
             </select></label>
           {reviewerId && <label className="flex flex-col gap-1"><span className="text-[13px] font-semibold text-navy">Reviewer’s share (%)</span>
             <input inputMode="decimal" value={reviewerPct} onChange={e => setReviewerPct(e.target.value)} placeholder="e.g. 10" className="input-base" /></label>}

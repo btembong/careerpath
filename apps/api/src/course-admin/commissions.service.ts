@@ -4,6 +4,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { AuditService } from '../audit/audit.service';
 import { NotificationsService } from '../notifications/notifications.service';
 import { defaultTeacherShare } from './default-share';
+import { REVIEWER_WHERE } from '../auth/reviewers';
 
 type Who = { name: string | null; firstName: string | null; lastName: string | null; email: string };
 const nameOf = (p: Who) => p.name || [p.firstName, p.lastName].filter(Boolean).join(' ') || p.email;
@@ -29,7 +30,7 @@ export class CommissionsService {
         orderBy: { title: 'asc' },
       }),
       this.prisma.courseAssignment.findMany(),
-      this.prisma.userProfile.findMany({ where: { role: 'SUBJECT_REVIEWER' }, select: { id: true, name: true, firstName: true, lastName: true, email: true, teachingSubjects: { select: { id: true, name: true } } } }),
+      this.prisma.userProfile.findMany({ where: { ...REVIEWER_WHERE, deletedAt: null }, select: { id: true, role: true, name: true, firstName: true, lastName: true, email: true, teachingSubjects: { select: { id: true, name: true } } } }),
       this.prisma.platformSetting.findUnique({ where: { key: 'pricing' } }),
     ]);
     const byCourse = new Map(assignments.map(a => [a.courseId, a]));
@@ -56,7 +57,8 @@ export class CommissionsService {
     const commonReviewerPct = used.length ? [...used].sort((x, y) => used.filter(v => v === y).length - used.filter(v => v === x).length)[0] : null;
     return {
       rows,
-      reviewers: reviewers.map(r => ({ id: r.id, name: nameOf(r), email: r.email, subjects: r.teachingSubjects })),
+      // Reviewer accounts first, then teachers who also review; a teacher is never offered for their own course
+      reviewers: reviewers.sort((x, y) => Number(x.role === 'TEACHER') - Number(y.role === 'TEACHER')).map(r => ({ id: r.id, name: nameOf(r), email: r.email, subjects: r.teachingSubjects, teacher: r.role === 'TEACHER' })),
       stats: {
         courses: rows.length, fromWordPress: rows.filter(r => r.source === 'WORDPRESS').length,
         noReviewer: rows.filter(r => !r.reviewer).length, waiting: waiting.length,
@@ -73,11 +75,14 @@ export class CommissionsService {
     if (dto.teacherPct !== undefined && !pctOk(dto.teacherPct)) throw new BadRequestException('The teacher’s share must be 0 to 100%');
     if (dto.reviewerPct !== undefined && !pctOk(dto.reviewerPct)) throw new BadRequestException('The reviewer’s share must be 0 to 100%');
     if (dto.reviewerId) {
-      const r = await this.prisma.userProfile.findFirst({ where: { id: dto.reviewerId, role: 'SUBJECT_REVIEWER' }, select: { id: true } });
-      if (!r) throw new BadRequestException('That person isn’t a subject reviewer');
+      const r = await this.prisma.userProfile.findFirst({ where: { id: dto.reviewerId, ...REVIEWER_WHERE }, select: { id: true } });
+      if (!r) throw new BadRequestException('That person isn’t a reviewer (a reviewer account, or a teacher allowed to review)');
     }
     const courses = await this.prisma.platformCourse.findMany({ where: { id: { in: courseIds } }, select: { id: true, title: true, teacherId: true, teacherPending: true } });
     if (!courses.length) throw new NotFoundException('Course not found');
+    // Nobody reviews their own course
+    const own = dto.reviewerId ? courses.filter(c => !c.teacherPending && c.teacherId === dto.reviewerId) : [];
+    if (own.length) throw new BadRequestException(`A teacher can’t review their own course: ${own.map(c => `“${c.title}”`).join(', ')}`);
     const before = await this.prisma.courseAssignment.findMany({ where: { courseId: { in: courses.map(c => c.id) } } });
     const defaultPct = await defaultTeacherShare(this.prisma);
     await this.prisma.$transaction(courses.map(c => {
@@ -94,7 +99,9 @@ export class CommissionsService {
     // Tell a newly assigned reviewer what's now theirs
     const newlyTheirs = dto.reviewerId ? courses.filter(c => before.find(b => b.courseId === c.id)?.reviewerId !== dto.reviewerId) : [];
     if (dto.reviewerId && newlyTheirs.length) {
-      this.notifications.notify(dto.reviewerId, { type: 'system', title: `${newlyTheirs.length} course${newlyTheirs.length === 1 ? '' : 's'} to review`, body: 'You’re now the reviewer. They show in your review queue when the teacher submits them.', href: '/reviewer/courses' }, {
+      const who = await this.prisma.userProfile.findUnique({ where: { id: dto.reviewerId }, select: { role: true } });
+      const queue = who?.role === 'TEACHER' ? '/teacher/reviews' : '/reviewer/courses';
+      this.notifications.notify(dto.reviewerId, { type: 'system', title: `${newlyTheirs.length} course${newlyTheirs.length === 1 ? '' : 's'} to review`, body: 'You’re now the reviewer. They show in your review queue when the teacher submits them.', href: queue }, {
         subject: `You're the reviewer for ${newlyTheirs.length === 1 ? `"${newlyTheirs[0].title}"` : `${newlyTheirs.length} courses`}`,
         badge: 'Review', sender: 'partnerships', title: newlyTheirs.length === 1 ? 'A course to review' : `${newlyTheirs.length} courses to review`,
         text: `you're now the subject reviewer for ${newlyTheirs.length === 1 ? 'this course' : 'these courses'}. ${newlyTheirs.length === 1 ? 'It shows' : 'They show'} in your review queue when the teacher sends ${newlyTheirs.length === 1 ? 'it' : 'them'} for review.`,

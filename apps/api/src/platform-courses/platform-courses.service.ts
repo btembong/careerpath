@@ -2,6 +2,7 @@ import {
   Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { canReview } from '../auth/reviewers';
 import { Prisma, UserProfile, CourseStatus, CourseSource, UserRole } from '@prisma/client';
 import { WordPressService } from '../wordpress/wordpress.service';
 import { CertificatesService } from '../certificates/certificates.service';
@@ -280,7 +281,7 @@ export class PlatformCoursesService {
 
   /** Teachers (own course), admins and subject reviewers can see a course's readiness checklist. */
   async getChecklist(courseId: string, actor: UserProfile) {
-    if ((actor.role as UserRole) !== UserRole.SUBJECT_REVIEWER) await this.assertCourseAccess(courseId, actor);
+    if (!canReview(actor)) await this.assertCourseAccess(courseId, actor);
     const items = await this.computeChecklist(courseId);
     return { items, readyToSubmit: items.every(i => !i.required || i.ok) };
   }
@@ -693,7 +694,8 @@ export class PlatformCoursesService {
   private async isCourseStaff(course: { id: string; teacherId: string }, user: UserProfile) {
     const role = user.role as UserRole;
     if (role === UserRole.ADMIN || course.teacherId === user.id) return true;
-    if (role !== UserRole.SUBJECT_REVIEWER) return false;
+    // A reviewer account, or a teacher who also reviews: only the courses assigned to them
+    if (!canReview(user)) return false;
     const a = await this.prisma.courseAssignment.findUnique({ where: { courseId: course.id }, select: { reviewerId: true } });
     return a?.reviewerId === user.id;
   }

@@ -157,6 +157,13 @@ export class PortalsController {
     return this.portalsService.searchUsers(email ?? '');
   }
 
+  @Patch('admin/users/:id/can-review')
+  @Roles(UserRole.ADMIN)
+  @ApiOperation({ summary: '[Admin] Let a teacher also review other teachers’ courses and questions, or stop it' })
+  setCanReview(@Param('id') id: string, @Body() body: { canReview: boolean }) {
+    return this.portalsService.setCanReview(id, !!body?.canReview);
+  }
+
   @Patch('admin/users/:id/role')
   @Roles(UserRole.ADMIN)
   @ApiOperation({ summary: '[Admin] Promote or change a user role; supply payoutCurrency for SUBJECT_REVIEWER' })

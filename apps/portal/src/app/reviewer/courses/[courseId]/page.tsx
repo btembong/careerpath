@@ -6,6 +6,7 @@ import { Topbar } from '@/components/layout/Topbar';
 import { Button } from '@/components/ui/Button';
 import { notify } from '@/lib/notify';
 import api from '@/lib/api';
+import { useReviewArea } from '@/lib/review-area';
 
 interface Lesson { id: string; title: string; type: 'VIDEO' | 'TEXT' | 'QUIZ' | 'LIVE'; content: string | null; videoUrl: string | null; durationSecs: number | null; isFree: boolean; attachments?: { id: string; name?: string; fileName?: string; url: string }[] }
 interface Course {
@@ -21,6 +22,7 @@ const CHECKS: [string, string][] = [['accuracy', 'Accurate content'], ['syllabus
 const KIND: Record<Lesson['type'], string> = { VIDEO: 'Video', TEXT: 'Reading', QUIZ: 'Quiz', LIVE: 'Live' };
 
 export default function ReviewCoursePage() {
+  const area = useReviewArea();
   const { courseId } = useParams<{ courseId: string }>();
   const router = useRouter();
   const [c, setC] = useState<Course | null>(null);
@@ -45,7 +47,7 @@ export default function ReviewCoursePage() {
         const it: Item | undefined = [...(or.data.queue ?? []), ...(or.data.history ?? [])].find((x: Item) => x.courseId === courseId);
         if (it) { setItem(it); setChecks(it.checklist ?? {}); setNotes(it.decision === 'PENDING' ? '' : it.notes ?? ''); }
       })
-      .catch(() => { notify.error('Could not open this course'); router.push('/reviewer/dashboard'); });
+      .catch(() => { notify.error('Could not open this course'); router.push(area.home); });
   }, [courseId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const lessons = c?.modules.flatMap(m => m.lessons) ?? [];
@@ -66,14 +68,14 @@ export default function ReviewCoursePage() {
     try {
       await api.patch(`/reviewer/courses/${courseId}/review`, { decision, notes: notes.trim() || undefined, checklist: checks });
       notify.success(decision === 'APPROVED' ? 'Course approved' : 'Sent back to the teacher', { description: decision === 'APPROVED' ? 'An admin will publish it.' : 'They’ll see your notes in the course builder.' });
-      router.push('/reviewer/dashboard');
+      router.push(area.home);
     } catch (err: any) { notify.error(err?.response?.data?.message ?? 'Could not save your review'); }
     finally { setBusy(null); }
   }
 
   if (!c) return (
     <div className="flex min-h-full flex-col">
-      <Topbar backHref="/reviewer/dashboard" backLabel="Review queue" title="Course" />
+      <Topbar backHref={area.home} backLabel={area.teacher ? 'Reviews' : 'Review queue'} title="Course" />
       <div className="m-4 h-96 rounded-lg border border-line bg-white animate-pulse lg:m-7" />
     </div>
   );
@@ -84,7 +86,7 @@ export default function ReviewCoursePage() {
 
   return (
     <div className="flex min-h-full flex-col">
-      <Topbar backHref="/reviewer/dashboard" backLabel="Review queue" title={c.title}
+      <Topbar backHref={area.home} backLabel={area.teacher ? 'Reviews' : 'Review queue'} title={c.title}
         subtitle={[teacher, c.programme ? c.programme.shortName ?? c.programme.name : null, c.subject?.name, item?.submittedAt ? `submitted ${new Date(item.submittedAt).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' })}` : null].filter(Boolean).join(' · ')} />
 
       <div className="flex flex-wrap items-start gap-5 p-4 lg:px-7 lg:py-6">

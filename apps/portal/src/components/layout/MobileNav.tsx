@@ -194,7 +194,11 @@ export function MobileNav() {
   const push = usePush();
   const inst = useInstall();
 
-  const config = ROLES[user?.role ?? ''];
+  const roleConfig = ROLES[user?.role ?? ''];
+  // A teacher an admin lets review gets Reviews, after Grading
+  const config = roleConfig && user?.role === 'TEACHER' && me?.canReview
+    ? { ...roleConfig, menu: roleConfig.menu.map(g => ({ ...g, items: g.items.flatMap(i => i.href === '/teacher/grading' ? [i, { label: 'Reviews', href: '/teacher/reviews', icon: 'checkLine' } as NavItem] : [i]) })) }
+    : roleConfig;
   const hidden = !config || chatOpen || HIDE_ON.some(r => r.test(pathname));
 
   // Closing the menu when the page changes

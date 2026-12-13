@@ -125,7 +125,10 @@ export class EarningsService {
       review: sharePct && sharePct !== 'set per course' ? `${sharePct} of each sale of courses you approved` : 'Your share of courses you approved',
       commission: 'On every sale to a student in your country', bonus: 'Each month, per student with an active package', credit: 'Marking, bonuses and corrections',
     };
-    const kinds = KINDS[role];
+    // A teacher who also reviews sees their review share beside course sales
+    const kinds = role === UserRole.TEACHER && (user.canReview || credits.some(t => kindOf(t) === 'review'))
+      ? [...KINDS[role].slice(0, 4), ['review', 'Review share'] as [string, string], ...KINDS[role].slice(4)]
+      : KINDS[role];
     const monthBounds = months.map((m, i) => [m.month, i < 5 ? months[i + 1].month : new Date(now.getFullYear(), now.getMonth() + 1, 1)] as const);
     const byKindMonth = monthBounds.map(([a, b]) => Object.fromEntries(kinds.map(([k]) => [k, sum(credits.filter(t => inRange(t, a, b) && kindOf(t) === k))])));
     const split = kinds.map(([key, name]) => ({ key, name, how: HOW[key], amount: sum(periodCredits.filter(t => kindOf(t) === key)) }));

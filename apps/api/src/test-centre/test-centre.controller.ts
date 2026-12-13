@@ -160,7 +160,7 @@ export class QuestionBankController {
   send(@CurrentUser() user: UserProfile, @Param('id') id: string) { return this.bank.submitForReview(user, id); }
 
   @Post(':id/decide')
-  @Roles(UserRole.SUBJECT_REVIEWER, UserRole.ADMIN)
+  @Roles(UserRole.SUBJECT_REVIEWER, UserRole.TEACHER, UserRole.ADMIN)
   @ApiOperation({ summary: 'Approve a question, or send it back with a note' })
   decide(@CurrentUser() user: UserProfile, @Param('id') id: string, @Body() body: { approve: boolean; note?: string }) { return this.bank.decide(user, id, body ?? ({} as { approve: boolean })); }
 }

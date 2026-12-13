@@ -103,7 +103,7 @@ export default function AdminUsersPage() {
 }
 
 interface Detail {
-  id: string; name: string; email: string; phone: string | null; role: Role; approval: string; avatarUrl: string | null; country: string | null;
+  id: string; name: string; email: string; phone: string | null; role: Role; canReview?: boolean; approval: string; avatarUrl: string | null; country: string | null;
   joinedAt: string; lastActive: string | null; authenticatorOn?: string | null; referredBy: string | null; paid: { currency: string; amount: number }[]; certificates: number;
   access: { title: string; kind: string; expiresAt: string | null; active: boolean }[];
   payments: { id: string; title: string; at: string; amount: number; currency: string }[];
@@ -120,6 +120,20 @@ function Person({ id, onClose, onChanged }: { id: string | null; onClose: () => 
     setP(null);
     if (id) api.get(`/portals/admin/people/${id}`).then(r => { setP(r.data); setRole(r.data.role); }).catch(() => notify.error('Could not open this person'));
   }, [id]);
+
+  /** A teacher who may also review other teachers' courses and questions, from Reviews in their portal */
+  async function toggleReview() {
+    if (!p) return;
+    const on = !p.canReview;
+    if (!on && !confirm(`Stop ${p.name} reviewing? Courses still waiting for their review go back to “No reviewer”. What they earned stays theirs.`)) return;
+    setSaving(true);
+    try {
+      const { data } = await api.patch(`/portals/admin/users/${p.id}/can-review`, { canReview: on });
+      notify.success(on ? `${p.name} can now review courses. Assign them in Commissions.` : `${p.name} no longer reviews${data.handedBack ? `; ${data.handedBack} course${data.handedBack === 1 ? '' : 's'} back to no reviewer` : ''}`);
+      setP({ ...p, canReview: on }); onChanged();
+    } catch (e: any) { notify.error(e?.response?.data?.message ?? 'Could not change it'); }
+    finally { setSaving(false); }
+  }
 
   async function changeRole() {
     if (!p || role === p.role) return;
@@ -194,6 +208,15 @@ function Person({ id, onClose, onChanged }: { id: string | null; onClose: () => 
               <Button size="sm" variant="secondary" onClick={changeRole} loading={saving} disabled={role === p.role}>Change role</Button>
             </div>
             <p className="mt-1.5 text-[12.5px] text-muted">Changing a role changes what they see the next time they sign in. Their courses and payments stay.</p>
+            {p.role === 'TEACHER' && (
+              <label className={clsx('mt-3 flex cursor-pointer items-start gap-3 rounded-lg border p-3', p.canReview ? 'border-azure-strong bg-accent-soft' : 'border-line')}>
+                <input type="checkbox" checked={!!p.canReview} onChange={toggleReview} disabled={saving} className="mt-0.5" />
+                <span className="min-w-0">
+                  <b className="block text-[13.5px] text-navy">Can review courses</b>
+                  <span className="text-[12.5px] text-ink2">Adds Reviews to their teacher portal. Assign them other teachers’ courses in Content › Commissions; they can never review their own. Their review share goes into the same wallet.</span>
+                </span>
+              </label>
+            )}
           </DrawerSection>
           {p.role !== 'STUDENT' && <AppReset person={p} />}
           <DrawerSection title="Signs in from"><PersonPlaces userId={p.id} /></DrawerSection>

@@ -784,6 +784,8 @@ export class AuthService {
       agreementVersion: profile.agreementVersion ?? null,
       ...(profile.role === UserRole.TEACHER && {
         teacherProfileComplete: !!profile.teacherApplication,
+        // Also reviews other teachers' courses (Reviews in the teacher portal)
+        canReview: profile.canReview,
         onboardingVideoPending: await this.onboardingVideo.isPending(profile.id, profile.role),
       }),
     };

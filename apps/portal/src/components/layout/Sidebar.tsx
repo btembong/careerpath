@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { clsx } from 'clsx';
 import { useAuth } from '@/hooks/useAuth';
+import { useMe } from '@/hooks/useMe';
 import { BrandLogo } from '@/components/brand/BrandLogo';
 
 /* ─── Outline icons (stroke, 24 grid) — the menu uses its own lighter set ─────── */
@@ -200,7 +201,12 @@ export function Sidebar() {
   const pathname = usePathname();
   const [collapsed, toggleCollapsed] = usePersisted('sidebar-collapsed', false);
   // Until the signed-in user loads, show placeholders rather than another role's menu
-  const menu = user ? (MENUS[user.role] ?? MENUS.STUDENT) : { items: [] as Item[], name: '' };
+  const base = user ? (MENUS[user.role] ?? MENUS.STUDENT) : { items: [] as Item[], name: '' };
+  // A teacher an admin lets review gets Reviews, after Grading
+  const me = useMe();
+  const menu = user?.role === 'TEACHER' && me?.canReview
+    ? { ...base, items: base.items.flatMap(i => i.href === '/teacher/grading' ? [i, { label: 'Reviews', icon: 'inbox', href: '/teacher/reviews' } as Item] : [i]) }
+    : base;
   // Groups the person opened or closed by hand; otherwise a group is open when it holds the current page
   const [manual, setManual] = useState<Record<string, boolean>>({});
 

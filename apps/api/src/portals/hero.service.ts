@@ -125,17 +125,31 @@ export class HeroService {
     const cards: HeroCard[] = [];
     if (latest) cards.push({ icon: '✎', title: 'Mock exam', body: `${[latest.student.firstName, latest.student.lastName?.[0] ? `${latest.student.lastName[0]}.` : ''].filter(Boolean).join(' ') || 'A student'} finished ${latest.mockExam?.title ?? 'your mock'}`, when: latest.submittedAt ? ago(latest.submittedAt) : '', pill: `${plural(mockToMark, 'answer')} to mark`, href: '/teacher/mocks' });
     if (subsToMark + quizToMark) cards.push({ icon: '☰', title: 'Grading', body: `${plural(subsToMark, 'assignment')} and ${plural(quizToMark, 'quiz', 'quizzes')} waiting`, when: 'now', href: '/teacher/grading' });
+    // A teacher who also reviews: other teachers' courses and questions waiting for them
+    const toReview = u.canReview ? await this.teacherReviews(u.id) : null;
+    if (toReview && (toReview.courses || toReview.questions)) cards.push({ icon: '✓', title: 'Reviews', body: [toReview.courses ? `${plural(toReview.courses, 'course')}` : '', toReview.questions ? `${plural(toReview.questions, 'question')}` : ''].filter(Boolean).join(' and ') + ' waiting for your review', when: toReview.oldestDays != null ? (toReview.oldestDays ? `oldest ${plural(toReview.oldestDays, 'day')}` : 'today') : 'now', href: '/teacher/reviews' });
     if (sentBack) cards.push({ icon: '?', title: 'Question bank', body: `${plural(sentBack, 'question')} came back from review`, when: 'to fix', href: '/teacher/questions' });
     if (earned) cards.push({ icon: '₵', title: 'Earnings', body: `${money(earned.amount, earned.currency)} this month`, when: 'this month', href: '/teacher/wallet' });
+    const reviewsFirst = !toMark && !!toReview && toReview.courses + toReview.questions > 0;
     const students = await this.prisma.courseEnrollment.count({ where: { courseId: { in: courseIds } } });
     return {
       greeting: this.greeting(u),
       headline: toMark ? (toMark === 1 ? 'One thing to mark.' : toMark <= 10 ? `${count(toMark)} things to mark.` : `${toMark} things to mark.`) : 'Nothing waiting. Enjoy the quiet.',
       sub: toMark ? (mockToMark ? 'Students are waiting for their mock exam results. Marking them first gets results out today.' : 'Students hear back faster when work is marked within a few days.') : `${plural(students, 'student')} on your courses. A good day to add questions or plan a mock exam.`,
-      cta: toMark ? { label: 'Start marking', href: mockToMark ? '/teacher/mocks' : '/teacher/grading' } : { label: 'Question bank', href: '/teacher/questions' },
+      cta: toMark ? { label: 'Start marking', href: mockToMark ? '/teacher/mocks' : '/teacher/grading' } : reviewsFirst ? { label: 'Review a course', href: '/teacher/reviews' } : { label: 'Question bank', href: '/teacher/questions' },
       cta2: toMark ? { label: 'Question bank', href: '/teacher/questions' } : { label: 'My courses', href: '/teacher/courses' },
       cards: cards.slice(0, 3),
     };
+  }
+
+  /** What waits for a teacher who also reviews: submitted courses assigned to them, and questions on those courses */
+  private async teacherReviews(userId: string) {
+    const own = new Set((await this.prisma.platformCourse.findMany({ where: { teacherId: userId }, select: { id: true } })).map(c => c.id));
+    const assigned = (await this.prisma.courseAssignment.findMany({ where: { reviewerId: userId }, select: { courseId: true, reviewStatus: true, submittedAt: true } })).filter(a => !own.has(a.courseId));
+    const waiting = assigned.filter(a => a.reviewStatus === ReviewStatus.PENDING && a.submittedAt);
+    const questions = assigned.length ? await this.prisma.questionBank.count({ where: { courseId: { in: assigned.map(a => a.courseId) }, status: QuestionStatus.IN_REVIEW } }) : 0;
+    const oldest = waiting.length ? Math.min(...waiting.map(a => +a.submittedAt!)) : null;
+    return { courses: waiting.length, questions, oldestDays: oldest == null ? null : Math.floor((Date.now() - oldest) / DAY) };
   }
 
   // ── Admin ────────────────────────────────────────────────

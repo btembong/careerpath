@@ -12,6 +12,10 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
+  // A teacher in Reviews works as a reviewer: the API then shows the courses assigned to them, not their own
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/teacher/reviews')) {
+    config.headers['X-Acting-As'] = 'reviewer';
+  }
   return config;
 });
 

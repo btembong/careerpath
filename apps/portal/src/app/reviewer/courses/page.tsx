@@ -5,6 +5,7 @@ import { clsx } from 'clsx';
 import { Topbar } from '@/components/layout/Topbar';
 import { notify } from '@/lib/notify';
 import api from '@/lib/api';
+import { useReviewArea } from '@/lib/review-area';
 
 interface Row {
   courseId: string; title: string; programme: string | null; teacher: string; lessons: number; quizzes: number;
@@ -26,6 +27,7 @@ const th = 'border-b border-line px-4 py-2.5 text-left text-[11px] font-semibold
 const td = 'border-b border-line px-4 py-3 align-top';
 
 export default function ReviewerCoursesPage() {
+  const area = useReviewArea();
   const [d, setD] = useState<Overview | null>(null);
   const [tab, setTab] = useState<Tab>('all');
   const [q, setQ] = useState('');
@@ -85,7 +87,7 @@ export default function ReviewerCoursesPage() {
                         <td className={clsx(td, 'text-ink2')}>{r.lessons} lesson{r.lessons === 1 ? '' : 's'} · {r.quizzes} quiz{r.quizzes === 1 ? '' : 'zes'}</td>
                         <td className={clsx(td, 'text-ink2')}>{ago(r.submittedAt)}{!waiting && r.reviewedAt && <><br /><span className="text-[12.5px] text-muted">decided {ago(r.reviewedAt)}</span></>}</td>
                         <td className={td}><span className={clsx('inline-flex h-6 items-center whitespace-nowrap rounded px-2 text-xs font-semibold', waiting ? 'bg-accent-soft text-navy' : 'border border-line bg-subtle text-ink2')}>{st}</span></td>
-                        <td className={clsx(td, 'text-right')}><Link href={`/reviewer/courses/${r.courseId}`} className="font-semibold text-azure-strong hover:underline">{waiting ? 'Review' : 'Open'}</Link></td>
+                        <td className={clsx(td, 'text-right')}><Link href={area.course(r.courseId)} className="font-semibold text-azure-strong hover:underline">{waiting ? 'Review' : 'Open'}</Link></td>
                       </tr>
                     );
                   })}
