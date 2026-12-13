@@ -98,24 +98,52 @@ export class DailyService {
   async createEventRoom(name: string, durationMinutes: number, maxParticipants: number): Promise<DailyRoom> {
     if (this.fake) return { id: name, name, url: `https://fake-events.daily.co/${name}`, created_at: new Date().toISOString(), privacy: 'private' } as unknown as DailyRoom;
     try {
-      const res = await this.client.post<DailyRoom>('/rooms', {
-        name, privacy: 'private',
-        properties: {
-          owner_only_broadcast: true,
-          max_participants: Math.min(EVENT_ROOM_MAX, maxParticipants),
-          enable_prejoin_ui: false, enable_knocking: false, enable_chat: false,
-          enable_screenshare: true, enable_network_ui: true,
-          start_video_off: false, start_audio_off: false,
-          // Runs over by up to an hour before the room closes itself
-          exp: Math.floor(Date.now() / 1000) + (durationMinutes + 60) * 60,
-          eject_at_room_exp: true,
-        },
-      });
-      this.logger.log(`Created Daily event room: ${res.data.name}`);
+      const res = await this.client.post<DailyRoom>('/rooms', { name, privacy: 'private', properties: this.eventRoomProperties(durationMinutes, maxParticipants) });
+      this.logger.log(`Created Daily event room: ${res.data.name} (up to ${maxParticipants})`);
       return res.data;
     } catch (err: any) {
       this.logger.error('Failed to create event room', err.response?.data ?? err.message);
+      // Daily refused the size (our limit was lowered on their side): open the room at the standard size
+      if (maxParticipants > EVENT_ROOM_MAX && /max_participants/i.test(JSON.stringify(err.response?.data ?? ''))) {
+        this.logger.warn(`Event room ${name}: Daily refused ${maxParticipants} people, opening it for ${EVENT_ROOM_MAX}`);
+        return this.createEventRoom(name, durationMinutes, EVENT_ROOM_MAX);
+      }
       throw new InternalServerErrorException('Could not open the event room');
+    }
+  }
+
+  /**
+   * Broadcast room settings. Above 200 people Daily's "large calls" settings apply (their scaling guide):
+   * terse logging and Prebuilt's large-call mode, on the SFU (Daily's default).
+   */
+  private eventRoomProperties(durationMinutes: number, maxParticipants: number) {
+    return {
+      owner_only_broadcast: true,
+      max_participants: maxParticipants,
+      enable_prejoin_ui: false, enable_knocking: false, enable_chat: false,
+      enable_screenshare: true, enable_network_ui: true,
+      start_video_off: false, start_audio_off: false,
+      ...(maxParticipants > EVENT_ROOM_MAX && { enable_terse_logging: true, experimental_optimize_large_calls: true }),
+      // Runs over by up to an hour before the room closes itself
+      exp: Math.floor(Date.now() / 1000) + (durationMinutes + 60) * 60,
+      eject_at_room_exp: true,
+    };
+  }
+
+  /**
+   * Whether Daily lets us open an event room this large: makes a short-lived test room and deletes it.
+   * Daily's limit above 200 is raised by their support, so this is checked before an admin raises ours.
+   */
+  async canHoldEventRoom(maxParticipants: number): Promise<{ ok: boolean; reason?: string }> {
+    if (this.fake) return { ok: true };
+    const name = `cpa-sizecheck-${Date.now()}`;
+    try {
+      await this.client.post('/rooms', { name, privacy: 'private', properties: { ...this.eventRoomProperties(5, maxParticipants), exp: Math.floor(Date.now() / 1000) + 300 } });
+      await this.client.delete(`/rooms/${name}`).catch(() => {});
+      return { ok: true };
+    } catch (err: any) {
+      const info = err.response?.data?.info ?? err.response?.data?.error ?? err.message;
+      return { ok: false, reason: String(info) };
     }
   }
 
@@ -251,8 +279,13 @@ export class DailyService {
 
 // ── Types ─────────────────────────────────────────────────
 
-/** The most people Daily lets into one room on our plan */
+/**
+ * Daily's standard room size: 200 people. Larger rooms (up to 1,000) need Daily support to raise our domain's
+ * limit first; the events setting in the admin raises ours only after a test room of that size works.
+ */
 export const EVENT_ROOM_MAX = 200;
+/** The most an admin may set: Daily's "large calls" ceiling (beyond that is interactive live streaming) */
+export const EVENT_ROOM_CEILING = 1000;
 
 export interface CreateRoomOptions {
   name: string;

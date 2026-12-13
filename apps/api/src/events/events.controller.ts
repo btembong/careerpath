@@ -114,6 +114,14 @@ export class EventsAdminController {
   @ApiOperation({ summary: 'Admin: every event with registered and attended counts' })
   list() { return this.svc.adminList(); }
 
+  @Get('settings')
+  @ApiOperation({ summary: 'Admin: how many people one event room holds (places = room size less 10 for the stage)' })
+  settings() { return this.svc.settings(); }
+
+  @Patch('settings')
+  @ApiOperation({ summary: 'Admin: change the room size; above 200 a test room at Daily must open first' })
+  setSettings(@Body() body: { roomMax: number }) { return this.svc.setRoomMax(Number(body?.roomMax)); }
+
   @Get(':id')
   @ApiOperation({ summary: 'Admin: one event, for editing' })
   one(@Param('id') id: string) { return this.svc.adminGet(id); }

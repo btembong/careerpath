@@ -2108,6 +2108,8 @@ model LiveEvent {
   summary       String?
   /// What people get from it: one point per line
   outcomes      String?
+  /// About this event: rich text (cleaned HTML) shown on the event page
+  description   String?
   programmeId   String?
   subjectId     String?
   startsAt      DateTime

@@ -3,12 +3,14 @@ import { Cron } from '@nestjs/schedule';
 import { Prisma, UserProfile } from '@prisma/client';
 import { randomUUID } from 'crypto';
 import { PrismaService } from '../prisma/prisma.service';
-import { DailyService, EVENT_ROOM_MAX } from '../live/daily/daily.service';
+import { DailyService, EVENT_ROOM_CEILING, EVENT_ROOM_MAX } from '../live/daily/daily.service';
+import { cleanHtml } from '../course-admin/html-clean';
 import { WhiteboardGateway } from '../live/whiteboard.gateway';
 import { NotificationsService } from '../notifications/notifications.service';
 
-/** Places an event can offer: the room's limit, less room for hosts and speakers */
-export const EVENT_MAX_PLACES = EVENT_ROOM_MAX - 10;
+/** Room for hosts and speakers: an event offers the room size less this many places */
+const STAGE_SEATS = 10;
+const SETTING = 'events';
 /** The host can open the room this long before the start */
 const OPEN_EARLY_MS = 30 * 60_000;
 const MIN = 60_000;
@@ -17,7 +19,7 @@ type Role = 'host' | 'cohost' | 'attendee' | 'none';
 type EventWithPeople = Prisma.LiveEventGetPayload<{ include: { speakers: true } }>;
 
 export interface EventInput {
-  title?: string; summary?: string | null; outcomes?: string | null;
+  title?: string; summary?: string | null; outcomes?: string | null; description?: string | null;
   programmeId?: string | null; subjectId?: string | null;
   startsAt?: string; durationMins?: number; capacity?: number | null; access?: string;
   hostEmail?: string; hostTitle?: string | null;
@@ -76,7 +78,7 @@ export class EventsService {
     const photo = new Map(people.map(p => [p.id, p.avatarUrl]));
     return {
       id: e.id, slug: e.slug, title: e.title, summary: e.summary,
-      outcomes: (e.outcomes ?? '').split('\n').map(l => l.trim()).filter(Boolean),
+      outcomes: (e.outcomes ?? '').split('\n').map(l => l.trim()).filter(Boolean), description: e.description,
       programme: programme ? programme.shortName ?? programme.name : null, subject: subject?.name ?? null,
       startsAt: e.startsAt, endsAt: endsAt(e), durationMins: e.durationMins,
       capacity: e.capacity, registered, placesLeft: e.capacity == null ? null : Math.max(0, e.capacity - registered),
@@ -191,7 +193,8 @@ export class EventsService {
     if (e.status === 'LIVE') return { status: 'LIVE' };
     if (e.status !== 'PUBLISHED') throw new BadRequestException(e.status === 'DRAFT' ? 'Publish the event first' : 'This event can’t be started');
     if (Date.now() < e.startsAt.getTime() - OPEN_EARLY_MS) throw new BadRequestException('The room opens 30 minutes before the start');
-    const room = await this.daily.createEventRoom(`cpa-ev-${randomUUID()}`, e.durationMins, (e.capacity ?? EVENT_MAX_PLACES) + e.speakers.length + 5);
+    const roomMax = await this.roomMax();
+    const room = await this.daily.createEventRoom(`cpa-ev-${randomUUID()}`, e.durationMins, Math.min(roomMax, (e.capacity ?? roomMax - STAGE_SEATS) + e.speakers.length + 5));
     // Only one start wins if two hosts press it at once
     const won = await this.prisma.liveEvent.updateMany({ where: { id: e.id, status: 'PUBLISHED' }, data: { status: 'LIVE', dailyRoomUrl: room.url, startedAt: new Date() } });
     if (!won.count) { await this.daily.closeRoom(room.name); return { status: 'LIVE' }; }
@@ -339,6 +342,45 @@ export class EventsService {
     return { ok: true };
   }
 
+  // ── Settings: how many people one event room holds ─────────
+
+  /** The room size admins have set; Daily's standard 200 until raised */
+  async roomMax(): Promise<number> {
+    const row = await this.prisma.platformSetting.findUnique({ where: { key: SETTING } });
+    const v = Number((row?.value as { roomMax?: number } | null)?.roomMax);
+    return Number.isInteger(v) && v >= 50 && v <= EVENT_ROOM_CEILING ? v : EVENT_ROOM_MAX;
+  }
+
+  async settings() {
+    const roomMax = await this.roomMax();
+    return { roomMax, maxPlaces: roomMax - STAGE_SEATS, standard: EVENT_ROOM_MAX, ceiling: EVENT_ROOM_CEILING };
+  }
+
+  /**
+   * Raise or lower the room size. Above Daily's standard 200, a test room of that size must open first (Daily
+   * support raises our limit). Lowering is refused while an upcoming event offers or has more places than it allows.
+   */
+  async setRoomMax(roomMax: number) {
+    if (!Number.isInteger(roomMax) || roomMax < 50 || roomMax > EVENT_ROOM_CEILING) throw new BadRequestException(`The room size must be between 50 and ${EVENT_ROOM_CEILING}`);
+    const places = roomMax - STAGE_SEATS;
+    const now = new Date();
+    const open = await this.prisma.liveEvent.findMany({ where: { status: { in: ['DRAFT', 'PUBLISHED', 'LIVE'] } }, select: { title: true, startsAt: true, durationMins: true, capacity: true, _count: { select: { registrations: true } } } });
+    const tooBig = open.filter(e => endsAt(e) > now && ((e.capacity ?? 0) > places || e._count.registrations > places));
+    if (tooBig.length) throw new BadRequestException(`First lower the places on ${tooBig.map(e => `“${e.title}” (${e.capacity ?? '–'} places, ${e._count.registrations} registered)`).join('; ')}. A room of ${roomMax} offers ${places} places.`);
+    if (roomMax > EVENT_ROOM_MAX) {
+      const check = await this.daily.canHoldEventRoom(roomMax);
+      if (!check.ok) throw new BadRequestException(`Daily won’t open a room for ${roomMax} people yet (${check.reason}). Ask Daily support to raise our limit, then try again.`);
+    }
+    await this.prisma.platformSetting.upsert({ where: { key: SETTING }, update: { value: { roomMax } }, create: { key: SETTING, value: { roomMax } } });
+    return this.settings();
+  }
+
+  /** Rich text from the admin form, cleaned of anything that isn't simple formatting; empty → null */
+  private cleanDescription(html: string | null | undefined) {
+    const clean = cleanHtml(html ?? '').trim();
+    return clean.replace(/<[^>]*>/g, '').trim() ? clean.slice(0, 20000) : null;
+  }
+
   // ── Admin ──────────────────────────────────────────────────
 
   async adminList() {
@@ -358,7 +400,7 @@ export class EventsService {
         showUp: pastReg ? Math.round(past.reduce((n, e) => n + (att.get(e.id) ?? 0), 0) / pastReg * 100) : null,
         drafts: events.filter(e => e.status === 'DRAFT').length,
       },
-      maxPlaces: EVENT_MAX_PLACES,
+      maxPlaces: (await this.roomMax()) - STAGE_SEATS, roomMax: await this.roomMax(),
       events: events.map(e => ({
         id: e.id, slug: e.slug, title: e.title, startsAt: e.startsAt, durationMins: e.durationMins, status: e.status, access: e.access,
         capacity: e.capacity, registered: e._count.registrations, attended: att.get(e.id) ?? 0, questions: e._count.questions,
@@ -373,7 +415,7 @@ export class EventsService {
     const email = new Map(people.map(p => [p.id, p.email]));
     const hostRow = e.speakers.find(s => s.userId === e.hostId);
     return {
-      id: e.id, slug: e.slug, title: e.title, summary: e.summary, outcomes: e.outcomes, programmeId: e.programmeId, subjectId: e.subjectId,
+      id: e.id, slug: e.slug, title: e.title, summary: e.summary, outcomes: e.outcomes, description: e.description, programmeId: e.programmeId, subjectId: e.subjectId,
       startsAt: e.startsAt, durationMins: e.durationMins, capacity: e.capacity, access: e.access, status: e.status,
       hostEmail: email.get(e.hostId) ?? '', hostTitle: hostRow?.title ?? null,
       speakers: e.speakers.filter(s => s.userId !== e.hostId).map(s => ({ name: s.name, title: s.title, email: s.userId ? email.get(s.userId) ?? null : null, cohost: s.cohost })),
@@ -395,7 +437,8 @@ export class EventsService {
     const durationMins = dto.durationMins ?? current?.durationMins ?? 60;
     if (!Number.isInteger(durationMins) || durationMins < 15 || durationMins > 240) throw new BadRequestException('Length must be 15 to 240 minutes');
     const capacity = dto.capacity !== undefined ? dto.capacity : current?.capacity ?? null;
-    if (capacity != null && (!Number.isInteger(capacity) || capacity < 1 || capacity > EVENT_MAX_PLACES)) throw new BadRequestException(`Places must be between 1 and ${EVENT_MAX_PLACES} (our video plan’s limit)`);
+    const maxPlaces = (await this.roomMax()) - STAGE_SEATS;
+    if (capacity != null && (!Number.isInteger(capacity) || capacity < 1 || capacity > maxPlaces)) throw new BadRequestException(`Places must be between 1 and ${maxPlaces} (the event room size set in Events › Room size)`);
     const access = dto.access ?? current?.access ?? 'PUBLIC';
     if (!['PUBLIC', 'STUDENTS'].includes(access)) throw new BadRequestException('Unknown access');
     let hostId = current?.hostId;
@@ -431,7 +474,7 @@ export class EventsService {
     let slug = slugify(p.title);
     if (['mine', 'public', 'questions', 'polls'].includes(slug) || await this.prisma.liveEvent.findUnique({ where: { slug } })) slug = `${slug}-${randomUUID().slice(0, 4)}`;
     return this.prisma.$transaction(async tx => {
-      const e = await tx.liveEvent.create({ data: { ...p, slug, summary: dto.summary?.trim() || null, outcomes: dto.outcomes?.trim() || null, programmeId: dto.programmeId || null, subjectId: dto.subjectId || null, createdById: admin.id } });
+      const e = await tx.liveEvent.create({ data: { ...p, slug, summary: dto.summary?.trim() || null, outcomes: dto.outcomes?.trim() || null, description: this.cleanDescription(dto.description), programmeId: dto.programmeId || null, subjectId: dto.subjectId || null, createdById: admin.id } });
       await this.saveSpeakers(tx, e.id, p.hostId, dto.hostTitle, dto.speakers);
       return { id: e.id, slug: e.slug };
     });
@@ -446,7 +489,7 @@ export class EventsService {
     if (p.capacity != null && p.capacity < taken) throw new BadRequestException(`${taken} people have registered already`);
     await this.prisma.$transaction(async tx => {
       await tx.liveEvent.update({ where: { id }, data: { ...p,
-        ...(dto.summary !== undefined && { summary: dto.summary?.trim() || null }), ...(dto.outcomes !== undefined && { outcomes: dto.outcomes?.trim() || null }),
+        ...(dto.summary !== undefined && { summary: dto.summary?.trim() || null }), ...(dto.outcomes !== undefined && { outcomes: dto.outcomes?.trim() || null }), ...(dto.description !== undefined && { description: this.cleanDescription(dto.description) }),
         ...(dto.programmeId !== undefined && { programmeId: dto.programmeId || null }), ...(dto.subjectId !== undefined && { subjectId: dto.subjectId || null }),
         // A new time means new reminders
         ...(+p.startsAt !== +current.startsAt && { remindedDayAt: null, remindedSoonAt: null }) } });

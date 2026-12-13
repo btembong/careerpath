@@ -94,7 +94,14 @@ export function EventPage({ initial }: { initial: EventView }) {
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
         <section className="flex flex-col gap-3 rounded-xl border border-line bg-white p-5">
-          <h2 className="text-[17px] font-extrabold text-navy">What you’ll get</h2>
+          {e.description && (
+            <>
+              <h2 className="text-[17px] font-extrabold text-navy">About this event</h2>
+              {/* Cleaned on the server when saved: simple formatting only */}
+              <div className="flex flex-col gap-2.5 text-[14px] leading-relaxed text-ink2 [&_a[href]]:font-semibold [&_a[href]]:text-azure-strong [&_a[href]]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-line [&_blockquote]:pl-3 [&_h2]:text-[16px] [&_h2]:font-extrabold [&_h2]:text-navy [&_h3]:text-[15px] [&_h3]:font-bold [&_h3]:text-navy [&_img]:rounded-lg [&_li]:my-0.5 [&_ol]:list-decimal [&_ol]:pl-5 [&_strong]:text-navy [&_ul]:list-disc [&_ul]:pl-5" dangerouslySetInnerHTML={{ __html: e.description }} />
+            </>
+          )}
+          <h2 className={e.description ? 'mt-2 text-[17px] font-extrabold text-navy' : 'text-[17px] font-extrabold text-navy'}>What you’ll get</h2>
           {e.outcomes.length ? (
             <ul className="list-disc space-y-1.5 pl-5 text-[14px] leading-relaxed text-ink2">{e.outcomes.map(o => <li key={o}>{o}</li>)}</ul>
           ) : <p className="text-[14px] text-ink2">{e.summary ?? 'A live session with time for your questions.'}</p>}

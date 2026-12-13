@@ -2,6 +2,8 @@
 export interface EventSpeaker { name: string; title: string | null; host: boolean; photo: string | null }
 export interface EventView {
   id: string; slug: string; title: string; summary: string | null; outcomes: string[];
+  /** About this event: cleaned rich text from the admin form */
+  description: string | null;
   programme: string | null; subject: string | null;
   startsAt: string; endsAt: string; durationMins: number;
   capacity: number | null; registered: number; placesLeft: number | null;

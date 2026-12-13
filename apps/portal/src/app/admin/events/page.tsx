@@ -6,14 +6,15 @@ import api from '@/lib/api';
 import { notify } from '@/lib/notify';
 import { Topbar } from '@/components/layout/Topbar';
 import { Tile } from '@/components/events/EventHero';
+import { RichTextEditor } from '@/components/ui/RichTextEditor';
 
 interface Row { id: string; slug: string; title: string; startsAt: string; durationMins: number; status: string; access: string; capacity: number | null; registered: number; attended: number; questions: number; host: string; hasRecording: boolean }
-interface List { stats: { upcoming: number; registered: number; showUp: number | null; drafts: number }; maxPlaces: number; events: Row[] }
+interface List { stats: { upcoming: number; registered: number; showUp: number | null; drafts: number }; maxPlaces: number; roomMax: number; events: Row[] }
 interface Speaker { name: string; title: string; email: string; cohost: boolean }
-interface Form { title: string; summary: string; outcomes: string; programmeId: string; subjectId: string; startsAt: string; durationMins: number; capacity: string; access: string; hostEmail: string; hostTitle: string; speakers: Speaker[] }
+interface Form { title: string; summary: string; outcomes: string; description: string; programmeId: string; subjectId: string; startsAt: string; durationMins: number; capacity: string; access: string; hostEmail: string; hostTitle: string; speakers: Speaker[] }
 interface Option { id: string; name: string }
 
-const EMPTY: Form = { title: '', summary: '', outcomes: '', programmeId: '', subjectId: '', startsAt: '', durationMins: 60, capacity: '', access: 'PUBLIC', hostEmail: '', hostTitle: '', speakers: [] };
+const EMPTY: Form = { title: '', summary: '', outcomes: '', description: '', programmeId: '', subjectId: '', startsAt: '', durationMins: 60, capacity: '', access: 'PUBLIC', hostEmail: '', hostTitle: '', speakers: [] };
 const STATUS: Record<string, string> = { DRAFT: 'Draft', PUBLISHED: 'Open', LIVE: 'Live now', ENDED: 'Ended', CANCELLED: 'Cancelled' };
 /** A Date as the value of a datetime-local input, in this computer's time */
 const localInput = (d: string) => { const x = new Date(d); return new Date(x.getTime() - x.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
@@ -30,7 +31,7 @@ export default function AdminEventsPage() {
     if (!id) { setEditing({ id: null, form: EMPTY }); return; }
     const r = await api.get(`/admin/events/${id}`);
     const e = r.data;
-    setEditing({ id, form: { title: e.title, summary: e.summary ?? '', outcomes: e.outcomes ?? '', programmeId: e.programmeId ?? '', subjectId: e.subjectId ?? '', startsAt: localInput(e.startsAt), durationMins: e.durationMins, capacity: e.capacity == null ? '' : String(e.capacity), access: e.access, hostEmail: e.hostEmail, hostTitle: e.hostTitle ?? '', speakers: e.speakers.map((s: any) => ({ name: s.name, title: s.title ?? '', email: s.email ?? '', cohost: s.cohost })) } });
+    setEditing({ id, form: { title: e.title, summary: e.summary ?? '', outcomes: e.outcomes ?? '', description: e.description ?? '', programmeId: e.programmeId ?? '', subjectId: e.subjectId ?? '', startsAt: localInput(e.startsAt), durationMins: e.durationMins, capacity: e.capacity == null ? '' : String(e.capacity), access: e.access, hostEmail: e.hostEmail, hostTitle: e.hostTitle ?? '', speakers: e.speakers.map((s: any) => ({ name: s.name, title: s.title ?? '', email: s.email ?? '', cohost: s.cohost })) } });
   }
   async function action(id: string, what: 'publish' | 'cancel') {
     try { await api.post(`/admin/events/${id}/${what}`); notify.success(what === 'publish' ? 'Registration is open' : 'Event cancelled; everyone registered was told'); load(); }
@@ -51,6 +52,8 @@ export default function AdminEventsPage() {
           <Tile k="Show-up rate" v={list?.stats.showUp == null ? '–' : `${list.stats.showUp}%`} s="last 5 events" />
           <Tile k="Drafts" v={list?.stats.drafts ?? '–'} s="not published yet" />
         </div>
+
+        {list && <RoomSize current={list.roomMax} onSaved={load} />}
 
         <section className="overflow-hidden rounded-xl border border-line bg-white">
           <div className="overflow-x-auto">
@@ -124,7 +127,7 @@ function EventForm({ id, initial, maxPlaces, onClose, onSaved }: { id: string | 
   async function save() {
     setSaving(true);
     const body = {
-      title: f.title, summary: f.summary || null, outcomes: f.outcomes || null, programmeId: f.programmeId || null, subjectId: f.subjectId || null,
+      title: f.title, summary: f.summary || null, outcomes: f.outcomes || null, description: f.description || null, programmeId: f.programmeId || null, subjectId: f.subjectId || null,
       startsAt: f.startsAt ? new Date(f.startsAt).toISOString() : '', durationMins: Number(f.durationMins), capacity: f.capacity ? Number(f.capacity) : null,
       access: f.access, hostEmail: f.hostEmail, hostTitle: f.hostTitle || null,
       speakers: f.speakers.filter(s => s.name.trim()).map(s => ({ name: s.name, title: s.title || null, email: s.email || null, cohost: s.cohost })),
@@ -145,6 +148,9 @@ function EventForm({ id, initial, maxPlaces, onClose, onSaved }: { id: string | 
         <div className="flex flex-1 flex-col gap-4 overflow-y-auto p-5">
           <label className={label}>Title<input value={f.title} onChange={e => set('title', e.target.value)} placeholder="How to score an A in Biology Paper 2" className="input-base" /></label>
           <label className={label}>One line under the title<input value={f.summary} onChange={e => set('summary', e.target.value)} placeholder="A past-question walkthrough, and your questions answered live" className="input-base" /></label>
+          <div className={label}>About this event <span className="font-normal text-muted">shown on the event page: who it’s for, what happens, anything to prepare</span>
+            <RichTextEditor value={f.description} onChange={html => set('description', html)} placeholder="Describe the event…" minHeight={140} />
+          </div>
           <label className={label}>What people get <span className="font-normal text-muted">one point per line</span><textarea value={f.outcomes} onChange={e => set('outcomes', e.target.value)} rows={4} className="input-base" /></label>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className={label}>Programme<select value={f.programmeId} onChange={e => { set('programmeId', e.target.value); set('subjectId', ''); }} className="input-base"><option value="">None</option>{programmes.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
@@ -180,5 +186,46 @@ function EventForm({ id, initial, maxPlaces, onClose, onSaved }: { id: string | 
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * How many people one event room holds. Daily's standard is 200 (190 places plus the stage). It can go up for a big
+ * event once Daily support has raised our limit; the save checks with Daily first. Lower it again afterwards.
+ */
+function RoomSize({ current, onSaved }: { current: number; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [value, setValue] = useState(String(current));
+  const [saving, setSaving] = useState(false);
+  useEffect(() => setValue(String(current)), [current]);
+  async function save(n: number) {
+    setSaving(true);
+    try {
+      await api.patch('/admin/events/settings', { roomMax: n });
+      notify.success(`Event rooms now hold ${n} people: up to ${n - 10} places an event`);
+      setOpen(false); onSaved();
+    } catch (err: any) { notify.error(err?.response?.data?.message ?? 'Could not change the room size'); }
+    finally { setSaving(false); }
+  }
+  const raised = current > 200;
+  return (
+    <section className={clsx('flex flex-wrap items-center gap-3 rounded-xl border px-5 py-3.5', raised ? 'border-azure-strong bg-accent-soft' : 'border-line bg-white')}>
+      <div className="min-w-0 flex-1">
+        <p className="text-[14px] font-bold text-navy">Room size: {current} people · up to {current - 10} places an event</p>
+        <p className="text-[12.5px] text-ink2">{raised ? 'Raised above Daily’s standard 200. Daily bills per person per minute, so set it back to 200 after the big event.' : 'Daily’s standard size. For a bigger event, ask Daily support to raise our limit, then raise it here.'}</p>
+      </div>
+      {open ? (
+        <div className="flex items-center gap-2">
+          <input type="number" min={50} max={1000} step={10} value={value} onChange={e => setValue(e.target.value)} aria-label="People per event room" className="input-base w-[110px]" />
+          <button type="button" onClick={() => save(Number(value))} disabled={saving} className="h-9 rounded-md bg-azure-strong px-3.5 text-[13px] font-bold text-on-accent disabled:opacity-60">{saving ? 'Checking with Daily…' : 'Save'}</button>
+          <button type="button" onClick={() => setOpen(false)} className="h-9 rounded-md border border-line px-3 text-[13px] font-semibold text-navy">Cancel</button>
+        </div>
+      ) : (
+        <div className="flex gap-2">
+          {raised && <button type="button" onClick={() => save(200)} disabled={saving} className="h-9 rounded-md border border-line bg-white px-3.5 text-[13px] font-semibold text-navy hover:bg-subtle disabled:opacity-60">Back to 200</button>}
+          <button type="button" onClick={() => setOpen(true)} className="h-9 rounded-md border border-azure-strong px-3.5 text-[13px] font-bold text-azure-strong hover:bg-white">Change</button>
+        </div>
+      )}
+    </section>
   );
 }
