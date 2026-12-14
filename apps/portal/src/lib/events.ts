@@ -7,11 +7,15 @@ export interface EventView {
   programme: string | null; subject: string | null;
   startsAt: string; endsAt: string; durationMins: number;
   capacity: number | null; registered: number; placesLeft: number | null;
+  /** A YouTube live stream takes people once the places are full; streaming = how many registered to watch it */
+  hasStream: boolean; streaming: number;
+  /** Mine: registered to watch the stream rather than join the room */
+  overflow?: boolean;
   access: 'PUBLIC' | 'STUDENTS'; status: 'DRAFT' | 'PUBLISHED' | 'LIVE' | 'ENDED' | 'CANCELLED'; hasRecording: boolean;
   speakers: EventSpeaker[];
   joinedAt?: string | null;
 }
-export interface MyStatus { registered: boolean; role: 'host' | 'cohost' | 'attendee' | 'none'; canRegister: boolean; reason: string | null }
+export interface MyStatus { registered: boolean; overflow: boolean; role: 'host' | 'cohost' | 'attendee' | 'none'; canRegister: boolean; reason: string | null }
 
 /** "Saturday 13 December, 4:00 pm", in the viewer's own time */
 export const eventDay = (d: string) => new Date(d).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -44,4 +48,4 @@ export function calendarLink(e: EventView) {
 }
 
 export const initials = (name: string) => name.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0]?.toUpperCase()).join('');
-export const placesLine = (e: EventView) => e.placesLeft == null ? `${e.registered} registered` : e.placesLeft === 0 ? 'Full' : `${e.registered} registered · ${e.placesLeft} place${e.placesLeft === 1 ? '' : 's'} left`;
+export const placesLine = (e: EventView) => e.placesLeft == null ? `${e.registered} registered` : e.placesLeft === 0 ? (e.hasStream ? 'Room full · live stream open' : 'Full') : `${e.registered} registered · ${e.placesLeft} place${e.placesLeft === 1 ? '' : 's'} left`;

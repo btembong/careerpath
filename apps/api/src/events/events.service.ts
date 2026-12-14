@@ -21,7 +21,7 @@ type EventWithPeople = Prisma.LiveEventGetPayload<{ include: { speakers: true } 
 export interface EventInput {
   title?: string; summary?: string | null; outcomes?: string | null; description?: string | null;
   programmeId?: string | null; subjectId?: string | null;
-  startsAt?: string; durationMins?: number; capacity?: number | null; access?: string;
+  startsAt?: string; durationMins?: number; capacity?: number | null; access?: string; streamUrl?: string | null;
   hostEmail?: string; hostTitle?: string | null;
   speakers?: { name: string; title?: string | null; email?: string | null; cohost?: boolean }[];
 }
@@ -33,7 +33,10 @@ const shortName = (u: { firstName?: string | null; lastName?: string | null; nam
   u.firstName ? `${u.firstName}${u.lastName ? ` ${u.lastName[0]}.` : ''}` : (u.name?.split(' ')[0] ?? 'Someone');
 const slugify = (s: string) => s.toLowerCase().normalize('NFKD').replace(/[^\w\s-]/g, '').trim().replace(/[\s_]+/g, '-').replace(/-+/g, '-').slice(0, 60) || 'event';
 const endsAt = (e: { startsAt: Date; durationMins: number }) => new Date(e.startsAt.getTime() + e.durationMins * MIN);
-const when = (d: Date) => d.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Douala' }) + ' WAT';
+/** The video id in a YouTube link (watch?v=, youtu.be/, /live/, /embed/), or null */
+const youtubeId = (url: string | null | undefined) =>
+  (url ?? '').match(/^https?:\/\/(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:[^#]*&)?v=|live\/|embed\/)|youtu\.be\/)([\w-]{11})(?:[?&#/]|$)/)?.[1] ?? null;
+const when = (d: Date) =>d.toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Douala' }) + ' WAT';
 
 /**
  * Live events: webinars and open classes anyone can register for, not tied to a cohort.
@@ -69,8 +72,9 @@ export class EventsService {
 
   /** What a visitor sees about an event, signed in or not */
   private async publicView(e: EventWithPeople) {
-    const [registered, programme, subject, people] = await Promise.all([
-      this.prisma.eventRegistration.count({ where: { eventId: e.id } }),
+    const [registered, streaming, programme, subject, people] = await Promise.all([
+      this.prisma.eventRegistration.count({ where: { eventId: e.id, overflow: false } }),
+      this.prisma.eventRegistration.count({ where: { eventId: e.id, overflow: true } }),
       e.programmeId ? this.prisma.programme.findUnique({ where: { id: e.programmeId }, select: { name: true, shortName: true } }) : null,
       e.subjectId ? this.prisma.subject.findUnique({ where: { id: e.subjectId }, select: { name: true } }) : null,
       this.prisma.userProfile.findMany({ where: { id: { in: e.speakers.map(s => s.userId).filter((x): x is string => !!x) } }, select: { id: true, avatarUrl: true } }),
@@ -82,6 +86,8 @@ export class EventsService {
       programme: programme ? programme.shortName ?? programme.name : null, subject: subject?.name ?? null,
       startsAt: e.startsAt, endsAt: endsAt(e), durationMins: e.durationMins,
       capacity: e.capacity, registered, placesLeft: e.capacity == null ? null : Math.max(0, e.capacity - registered),
+      // The link itself is only for people registered to watch it
+      hasStream: !!e.streamUrl, streaming,
       access: e.access, status: e.status, hasRecording: !!e.recordingId,
       speakers: e.speakers.map(s => ({ name: s.name, title: s.title, host: s.userId === e.hostId, photo: s.userId ? photo.get(s.userId) ?? null : null })),
     };
@@ -110,7 +116,7 @@ export class EventsService {
     const reg = await this.prisma.eventRegistration.findUnique({ where: { eventId_userId: { eventId: e.id, userId: user.id } } });
     const role = this.roleOf(e, user, !!reg);
     const why = this.whyNot(e, user);
-    return { registered: !!reg, role, canRegister: why === null, reason: why };
+    return { registered: !!reg, overflow: !!reg?.overflow, role, canRegister: why === null, reason: why };
   }
 
   /** Why someone can't register, or null when they can */
@@ -130,25 +136,39 @@ export class EventsService {
     if (why) throw new BadRequestException(why);
     const done = await this.prisma.$transaction(async tx => {
       const had = await tx.eventRegistration.findUnique({ where: { eventId_userId: { eventId: e.id, userId: user.id } } });
-      if (had) return false;
-      // Places are counted inside the transaction, so two people can't take the last one
-      if (e.capacity != null && (await tx.eventRegistration.count({ where: { eventId: e.id } })) >= e.capacity) throw new BadRequestException('This event is full');
-      await tx.eventRegistration.create({ data: { eventId: e.id, userId: user.id } });
-      return true;
+      if (had) return null;
+      // Places are counted inside the transaction, so two people can't take the last one.
+      // When they're gone and the event has a live stream, people register to watch the stream instead.
+      const full = e.capacity != null && (await tx.eventRegistration.count({ where: { eventId: e.id, overflow: false } })) >= e.capacity;
+      if (full && !e.streamUrl) throw new BadRequestException('This event is full');
+      await tx.eventRegistration.create({ data: { eventId: e.id, userId: user.id, overflow: full } });
+      return { overflow: full };
     }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
     if (done) {
-      this.notifications.notify(user.id, { type: 'live', title: 'You’re registered', body: `${e.title}: ${when(e.startsAt)}.`, href: `/events/${e.slug}` }, {
+      this.notifications.notify(user.id, { type: 'live', title: 'You’re registered', body: `${e.title}: ${when(e.startsAt)}.${done.overflow ? ' You’ll watch the live stream.' : ''}`, href: `/events/${e.slug}` }, {
         subject: `You’re registered: ${e.title}`, badge: 'Live event', title: 'You’re registered.',
-        text: `You have a place at “${e.title}”.\n\nWe’ll remind you the day before and just before it starts. The room opens 15 minutes early.`,
+        text: done.overflow
+          ? `The room for “${e.title}” is full, so you’ll watch the live stream on the event page. You can still ask questions and vote in polls.\n\nWe’ll remind you the day before and just before it starts. If a place in the room frees up, it’s yours and we’ll tell you.`
+          : `You have a place at “${e.title}”.\n\nWe’ll remind you the day before and just before it starts. The room opens 15 minutes early.`,
         details: [['When', when(e.startsAt)], ['Length', `${e.durationMins} minutes`]], cta: 'See the event', kind: 'live',
       });
     }
-    return { registered: true };
+    return { registered: true, overflow: done?.overflow ?? false };
   }
 
   async unregister(user: UserProfile, idOrSlug: string) {
     const e = await this.load(idOrSlug);
-    await this.prisma.eventRegistration.deleteMany({ where: { eventId: e.id, userId: user.id, joinedAt: null } });
+    const gone = await this.prisma.eventRegistration.findUnique({ where: { eventId_userId: { eventId: e.id, userId: user.id } } });
+    if (!gone || gone.joinedAt) return { registered: !!gone };
+    await this.prisma.eventRegistration.delete({ where: { id: gone.id } });
+    // A place in the room freed up before the start: the first person watching the stream takes it
+    if (!gone.overflow && e.status === 'PUBLISHED') {
+      const next = await this.prisma.eventRegistration.findFirst({ where: { eventId: e.id, overflow: true }, orderBy: { createdAt: 'asc' } });
+      if (next) {
+        await this.prisma.eventRegistration.update({ where: { id: next.id }, data: { overflow: false } });
+        this.notifications.notify(next.userId, { type: 'live', title: 'You have a place in the room', body: `A place freed up at ${e.title}. Join the room instead of the stream.`, href: `/events/${e.slug}` });
+      }
+    }
     return { registered: false };
   }
 
@@ -161,7 +181,7 @@ export class EventsService {
       this.prisma.liveEvent.findMany({ where: { status: { in: ['PUBLISHED', 'LIVE'] }, startsAt: { gt: new Date(now.getTime() - 6 * 3600_000) }, registrations: { none: { userId: user.id } } }, include: { speakers: { orderBy: { sortOrder: 'asc' } } }, orderBy: { startsAt: 'asc' }, take: 20 }),
     ]);
     const view = async (e: EventWithPeople, extra: object = {}) => ({ ...(await this.publicView(e)), ...extra });
-    const registered = await Promise.all(regs.map(r => view(r.event, { joinedAt: r.joinedAt })));
+    const registered = await Promise.all(regs.map(r => view(r.event, { joinedAt: r.joinedAt, overflow: r.overflow })));
     return {
       upcoming: registered.filter(e => e.status !== 'CANCELLED' && e.endsAt > now),
       past: registered.filter(e => e.endsAt <= now || e.status === 'ENDED').reverse(),
@@ -180,8 +200,13 @@ export class EventsService {
     const role = this.roleOf(e, user, !!reg);
     if (role === 'none') throw new ForbiddenException('Register for this event to join it');
     const watching = e.status === 'LIVE' && e.dailyRoomUrl ? await this.daily.roomPresence(this.daily.roomNameFromUrl(e.dailyRoomUrl)) : null;
+    // People watching the stream count as attending once they open it while live
+    if (reg?.overflow && !reg.joinedAt && e.status === 'LIVE') await this.prisma.eventRegistration.update({ where: { id: reg.id }, data: { joinedAt: new Date() } });
+    const id = youtubeId(e.streamUrl);
     return {
       ...(await this.publicView(e)), role, watching,
+      // Only stream viewers watch it here; the room's people get it as a fallback if the room won't load for them
+      overflow: !!reg?.overflow && !this.runs(role), stream: id ? { id, url: e.streamUrl } : null,
       canStart: this.runs(role) && e.status === 'PUBLISHED' && Date.now() >= e.startsAt.getTime() - OPEN_EARLY_MS,
       opensAt: new Date(e.startsAt.getTime() - OPEN_EARLY_MS),
     };
@@ -226,6 +251,7 @@ export class EventsService {
     if (role === 'none') throw new ForbiddenException('Register for this event to join it');
     if (e.status !== 'LIVE' || !e.dailyRoomUrl) throw new BadRequestException('The event hasn’t started yet');
     const owner = this.runs(role);
+    if (!owner && reg?.overflow) throw new ForbiddenException('The room is full. Watch the live stream on this page.');
     const token = await this.daily.createToken({ roomName: this.daily.roomNameFromUrl(e.dailyRoomUrl), userId: user.id, userName: nameOf(user), isOwner: owner, exp: new Date(endsAt(e).getTime() + 60 * MIN) });
     // Taking a pass while the event is live counts as attending
     if (reg && !reg.joinedAt) await this.prisma.eventRegistration.update({ where: { id: reg.id }, data: { joinedAt: new Date() } });
@@ -364,7 +390,7 @@ export class EventsService {
     if (!Number.isInteger(roomMax) || roomMax < 50 || roomMax > EVENT_ROOM_CEILING) throw new BadRequestException(`The room size must be between 50 and ${EVENT_ROOM_CEILING}`);
     const places = roomMax - STAGE_SEATS;
     const now = new Date();
-    const open = await this.prisma.liveEvent.findMany({ where: { status: { in: ['DRAFT', 'PUBLISHED', 'LIVE'] } }, select: { title: true, startsAt: true, durationMins: true, capacity: true, _count: { select: { registrations: true } } } });
+    const open = await this.prisma.liveEvent.findMany({ where: { status: { in: ['DRAFT', 'PUBLISHED', 'LIVE'] } }, select: { title: true, startsAt: true, durationMins: true, capacity: true, _count: { select: { registrations: { where: { overflow: false } } } } } });
     const tooBig = open.filter(e => endsAt(e) > now && ((e.capacity ?? 0) > places || e._count.registrations > places));
     if (tooBig.length) throw new BadRequestException(`First lower the places on ${tooBig.map(e => `“${e.title}” (${e.capacity ?? '–'} places, ${e._count.registrations} registered)`).join('; ')}. A room of ${roomMax} offers ${places} places.`);
     if (roomMax > EVENT_ROOM_MAX) {
@@ -388,8 +414,12 @@ export class EventsService {
       include: { host: { select: { firstName: true, lastName: true, name: true, email: true } }, _count: { select: { registrations: true, questions: true } } },
       orderBy: { startsAt: 'desc' }, take: 200,
     });
-    const joined = await this.prisma.eventRegistration.groupBy({ by: ['eventId'], where: { eventId: { in: events.map(e => e.id) }, joinedAt: { not: null } }, _count: true });
+    const [joined, streamers] = await Promise.all([
+      this.prisma.eventRegistration.groupBy({ by: ['eventId'], where: { eventId: { in: events.map(e => e.id) }, joinedAt: { not: null } }, _count: true }),
+      this.prisma.eventRegistration.groupBy({ by: ['eventId'], where: { eventId: { in: events.map(e => e.id) }, overflow: true }, _count: true }),
+    ]);
     const att = new Map(joined.map(j => [j.eventId, j._count]));
+    const streaming = new Map(streamers.map(j => [j.eventId, j._count]));
     const now = new Date();
     const upcoming = events.filter(e => ['PUBLISHED', 'LIVE'].includes(e.status) && endsAt(e) > now);
     const past = events.filter(e => e.status === 'ENDED').slice(0, 5);
@@ -403,7 +433,8 @@ export class EventsService {
       maxPlaces: (await this.roomMax()) - STAGE_SEATS, roomMax: await this.roomMax(),
       events: events.map(e => ({
         id: e.id, slug: e.slug, title: e.title, startsAt: e.startsAt, durationMins: e.durationMins, status: e.status, access: e.access,
-        capacity: e.capacity, registered: e._count.registrations, attended: att.get(e.id) ?? 0, questions: e._count.questions,
+        capacity: e.capacity, registered: e._count.registrations - (streaming.get(e.id) ?? 0), streaming: streaming.get(e.id) ?? 0, hasStream: !!e.streamUrl,
+        attended: att.get(e.id) ?? 0, questions: e._count.questions,
         host: nameOf(e.host), hasRecording: !!e.recordingId,
       })),
     };
@@ -416,7 +447,7 @@ export class EventsService {
     const hostRow = e.speakers.find(s => s.userId === e.hostId);
     return {
       id: e.id, slug: e.slug, title: e.title, summary: e.summary, outcomes: e.outcomes, description: e.description, programmeId: e.programmeId, subjectId: e.subjectId,
-      startsAt: e.startsAt, durationMins: e.durationMins, capacity: e.capacity, access: e.access, status: e.status,
+      startsAt: e.startsAt, durationMins: e.durationMins, capacity: e.capacity, access: e.access, status: e.status, streamUrl: e.streamUrl,
       hostEmail: email.get(e.hostId) ?? '', hostTitle: hostRow?.title ?? null,
       speakers: e.speakers.filter(s => s.userId !== e.hostId).map(s => ({ name: s.name, title: s.title, email: s.userId ? email.get(s.userId) ?? null : null, cohost: s.cohost })),
     };
@@ -425,7 +456,7 @@ export class EventsService {
   async registrations(id: string) {
     const e = await this.load(id);
     const regs = await this.prisma.eventRegistration.findMany({ where: { eventId: e.id }, include: { user: { select: { firstName: true, lastName: true, name: true, email: true, role: true } } }, orderBy: { createdAt: 'asc' } });
-    return regs.map(r => ({ name: nameOf(r.user), email: r.user.email, role: r.user.role, registeredAt: r.createdAt, joinedAt: r.joinedAt }));
+    return regs.map(r => ({ name: nameOf(r.user), email: r.user.email, role: r.user.role, registeredAt: r.createdAt, joinedAt: r.joinedAt, overflow: r.overflow }));
   }
 
   /** Check and shape what an admin typed */
@@ -448,7 +479,9 @@ export class EventsService {
       hostId = host.id;
     }
     if (!hostId) throw new BadRequestException('Choose the host');
-    return { title, startsAt, durationMins, capacity, access, hostId };
+    const streamUrl = dto.streamUrl !== undefined ? dto.streamUrl?.trim() || null : current?.streamUrl ?? null;
+    if (streamUrl && !youtubeId(streamUrl)) throw new BadRequestException('The live stream must be a YouTube link to the stream, like https://www.youtube.com/live/… or https://youtu.be/…');
+    return { title, startsAt, durationMins, capacity, access, hostId, streamUrl };
   }
 
   private async saveSpeakers(tx: Prisma.TransactionClient, eventId: string, hostId: string, hostTitle: string | null | undefined, speakers: EventInput['speakers']) {
@@ -485,8 +518,12 @@ export class EventsService {
     if (['ENDED', 'CANCELLED'].includes(current.status)) throw new BadRequestException('This event is over');
     const p = await this.parse(dto, current);
     if (current.status === 'LIVE' && +p.startsAt !== +current.startsAt) throw new BadRequestException('A live event can’t be moved');
-    const taken = await this.prisma.eventRegistration.count({ where: { eventId: id } });
-    if (p.capacity != null && p.capacity < taken) throw new BadRequestException(`${taken} people have registered already`);
+    const [taken, streaming] = await Promise.all([
+      this.prisma.eventRegistration.count({ where: { eventId: id, overflow: false } }),
+      this.prisma.eventRegistration.count({ where: { eventId: id, overflow: true } }),
+    ]);
+    if (p.capacity != null && p.capacity < taken) throw new BadRequestException(`${taken} people have places in the room already`);
+    if (!p.streamUrl && streaming) throw new BadRequestException(`${streaming} people are registered to watch the live stream. Keep the link, or give them places first.`);
     await this.prisma.$transaction(async tx => {
       await tx.liveEvent.update({ where: { id }, data: { ...p,
         ...(dto.summary !== undefined && { summary: dto.summary?.trim() || null }), ...(dto.outcomes !== undefined && { outcomes: dto.outcomes?.trim() || null }), ...(dto.description !== undefined && { description: this.cleanDescription(dto.description) }),
@@ -503,6 +540,13 @@ export class EventsService {
       this.notifications.notify(regs.map(r => r.userId), { type: 'live', title: 'Event moved', body: `${p.title} is now ${when(p.startsAt)}.`, href: `/events/${current.slug}` }, {
         subject: `New time: ${p.title}`, badge: 'Live event', title: 'The event has moved.', text: `“${p.title}” has a new time. Your place is kept.`, details: [['New time', when(p.startsAt)]], cta: 'See the event', kind: 'live',
       });
+    }
+    // More places (say the room was raised for a big event): people watching the stream move into the room, first come first
+    const free = p.capacity == null ? streaming : Math.max(0, p.capacity - taken);
+    if (streaming && free && current.status === 'PUBLISHED') {
+      const moved = await this.prisma.eventRegistration.findMany({ where: { eventId: id, overflow: true }, orderBy: { createdAt: 'asc' }, take: free, select: { id: true, userId: true } });
+      await this.prisma.eventRegistration.updateMany({ where: { id: { in: moved.map(m => m.id) } }, data: { overflow: false } });
+      this.notifications.notify(moved.map(m => m.userId), { type: 'live', title: 'You have a place in the room', body: `More places opened at ${p.title}. You’ll join the room instead of the stream.`, href: `/events/${current.slug}` });
     }
     return { ok: true };
   }

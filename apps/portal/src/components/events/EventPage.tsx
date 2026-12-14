@@ -51,6 +51,8 @@ export function EventPage({ initial }: { initial: EventView }) {
   const live = e.status === 'LIVE';
   const over = e.status === 'ENDED' || e.status === 'CANCELLED' || new Date(e.endsAt).getTime() < now;
   const full = e.placesLeft === 0;
+  // Once the places are gone, people can still register to watch the live stream
+  const closed = full && !e.hasStream;
   const runs = me?.role === 'host' || me?.role === 'cohost';
   const canJoin = live || now >= joinOpens(e).getTime();
   const host = e.speakers.find(s => s.host) ?? e.speakers[0];
@@ -60,10 +62,10 @@ export function EventPage({ initial }: { initial: EventView }) {
   let secondary: HeroAction | undefined = !over ? { label: 'Add to calendar', href: calendarLink(e), external: true } : undefined;
   if (over) primary = undefined;
   else if (runs) primary = { label: live ? 'Open the room' : 'Open the room to start', href: `${here}/live` };
-  else if (!signedIn) primary = full ? { label: 'Full', disabled: true } : { label: 'Register free', href: `/register?next=${encodeURIComponent(here)}` };
-  else if (me?.registered) primary = canJoin ? { label: live ? 'Join now' : 'Join', href: `${here}/live` } : { label: `Join opens ${eventTime(joinOpens(e).toISOString())}`, disabled: true };
+  else if (!signedIn) primary = closed ? { label: 'Full', disabled: true } : { label: full ? 'Register to watch the stream' : 'Register free', href: `/register?next=${encodeURIComponent(here)}` };
+  else if (me?.registered) primary = canJoin ? { label: me.overflow ? (live ? 'Watch now' : 'Watch the stream') : live ? 'Join now' : 'Join', href: `${here}/live` } : { label: `Join opens ${eventTime(joinOpens(e).toISOString())}`, disabled: true };
   else if (me && !me.canRegister) primary = { label: me.reason ?? 'Registration closed', disabled: true };
-  else primary = full ? { label: 'Full', disabled: true } : { label: busy ? 'Registering…' : 'Register free', onClick: register, disabled: busy || !me };
+  else primary = closed ? { label: 'Full', disabled: true } : { label: busy ? 'Registering…' : full ? 'Register to watch the stream' : 'Register free', onClick: register, disabled: busy || !me };
 
   if (!now) return <div className="h-[300px] animate-pulse rounded-xl bg-[#3F6FE8]/70" aria-label="Loading" />;
 
@@ -86,7 +88,7 @@ export function EventPage({ initial }: { initial: EventView }) {
       >
         {me?.registered && !over && (
           <p className="text-[13px] font-semibold text-white">
-            You’re registered. <button type="button" onClick={leave} disabled={busy} className="font-semibold text-white/80 underline hover:text-white">Give up my place</button>
+            {me.overflow ? 'You’re registered to watch the live stream. If a place in the room frees up, it’s yours. ' : 'You’re registered. '}<button type="button" onClick={leave} disabled={busy} className="font-semibold text-white/80 underline hover:text-white">{me.overflow ? 'Unregister' : 'Give up my place'}</button>
           </p>
         )}
         {!signedIn && !over && <p className="text-[13px] text-navy/80">Already have an account? <Link href={`/login?next=${encodeURIComponent(here)}`} className="font-bold text-white underline">Sign in</Link></p>}
@@ -126,6 +128,7 @@ export function EventPage({ initial }: { initial: EventView }) {
               <li>Join from this page; the room opens 15 minutes early.</li>
               <li>You watch and listen. Ask questions and vote on others’ in the Q&amp;A.</li>
               <li>Your camera and microphone stay off, so it works on a phone and on slow data.</li>
+              {e.hasStream && <li>When the room is full, you can still register: you watch the live stream on the event page, with the same Q&amp;A and polls.</li>}
             </ul>
           </section>
         </aside>

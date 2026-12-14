@@ -13,7 +13,9 @@ import { WhiteboardPanel } from '@/components/live/WhiteboardPanel';
 import { EventTools } from '@/components/events/EventTools';
 import { eventTime, startsIn, type EventView } from '@/lib/events';
 
-interface Room extends EventView { role: 'host' | 'cohost' | 'attendee'; watching: number | null; canStart: boolean; opensAt: string }
+interface Room extends EventView { role: 'host' | 'cohost' | 'attendee'; watching: number | null; canStart: boolean; opensAt: string;
+  /** Registered after the places were full: watches the stream */
+  overflow: boolean; stream: { id: string; url: string } | null }
 
 /**
  * The event room. Hosts and co-hosts are on stage (they send video); everyone else watches, with Q&A and polls
@@ -31,6 +33,8 @@ export default function EventRoomPage() {
   const [toolsOpen, setToolsOpen] = useState(() => typeof window === 'undefined' || window.innerWidth >= 1024);
   const [busy, setBusy] = useState(false);
   const [confirmEnd, setConfirmEnd] = useState(false);
+  // Watching the YouTube stream instead of the room: always for stream viewers, by choice when the room won't load
+  const [useStream, setUseStream] = useState(false);
   const socketRef = useRef<Socket | null>(null);
   const host = room?.role === 'host' || room?.role === 'cohost';
 
@@ -43,7 +47,8 @@ export default function EventRoomPage() {
     try {
       const r = await api.get<Room>(`/events/${slug}/room`);
       setRoom(r.data);
-      if (r.data.status === 'LIVE' && !video) {
+      if (r.data.overflow) setUseStream(true);
+      if (r.data.status === 'LIVE' && !video && !r.data.overflow) {
         const t = await api.post<{ roomUrl: string; token: string }>(`/events/${r.data.id}/token`);
         setVideo(`${t.data.roomUrl}?t=${t.data.token}`);
       }
@@ -64,14 +69,14 @@ export default function EventRoomPage() {
   // The whiteboard opens and closes for everyone when a host says so
   useEffect(() => {
     const token = Cookies.get('cpa_token');
-    if (!token || !room?.id || !video) return;
+    if (!token || !room?.id || !(video || useStream)) return;
     const socket = io(`${SOCKET_ORIGIN}/whiteboard`, { path: '/socket.io', transports: ['websocket'], auth: { token }, reconnection: true });
     socketRef.current = socket;
     socket.on('connect', () => socket.emit('whiteboard:join', { classId: `event:${room.id}` }));
     socket.on('whiteboard:toggle', (d: { open: boolean }) => setBoard(d.open));
     socket.on('whiteboard:state', (d: { open: boolean }) => setBoard(d.open));
     return () => { socket.disconnect(); socketRef.current = null; };
-  }, [room?.id, video]);
+  }, [room?.id, video, useStream]);
 
   function toggleBoard() {
     const next = !board;
@@ -101,7 +106,8 @@ export default function EventRoomPage() {
     </div>
   );
 
-  const live = room?.status === 'LIVE' && !!video;
+  const streaming = room?.status === 'LIVE' && useStream && !!room.stream;
+  const live = room?.status === 'LIVE' && (!!video || streaming);
   const elapsed = live && room?.startsAt ? Math.max(0, Math.floor((now - new Date(room.startsAt).getTime()) / 1000)) : 0;
   const rb = 'inline-flex h-8 items-center rounded-lg border border-white/25 px-3 text-xs font-bold text-[#C9D5FF] hover:border-white/50 hover:text-white';
 
@@ -111,7 +117,8 @@ export default function EventRoomPage() {
         <Link href={`/events/${slug}`} aria-label="Back to the event page" className="flex h-7 w-7 items-center justify-center rounded-lg bg-[#3F6FE8] text-xs font-black text-white">C</Link>
         <p className="min-w-0 flex-1 truncate text-sm font-bold text-white">{room?.title ?? 'Live event'}</p>
         {live && <span className="inline-flex items-center gap-1.5 rounded-full bg-[#C1352B] px-2.5 py-0.5 text-[11px] font-extrabold tracking-[0.05em] text-white">● LIVE {Math.floor(elapsed / 60)}:{String(elapsed % 60).padStart(2, '0')}</span>}
-        {live && room?.watching != null && <span className="text-xs text-[#C9D5FF]">{room.watching} in the room</span>}
+        {live && room?.watching != null && <span className="text-xs text-[#C9D5FF]">{room.watching} in the room{room.streaming ? ` · ${room.streaming} on the stream` : ''}</span>}
+        {live && room?.stream && !room.overflow && !host && <button type="button" onClick={() => setUseStream(v => !v)} className={rb}>{useStream ? 'Back to the room' : 'Room not loading? Watch the stream'}</button>}
         {live && host && <button type="button" onClick={toggleBoard} className={clsx(rb, board && 'border-[#3F6FE8] bg-[#3F6FE8] text-white')}>{board ? 'Close board' : 'Whiteboard'}</button>}
         {live && <button type="button" onClick={() => setToolsOpen(v => !v)} aria-expanded={toolsOpen} className={clsx(rb, toolsOpen && 'border-[#3F6FE8] bg-[#3F6FE8] text-white')}>Q&amp;A and polls</button>}
         {live && host && <button type="button" onClick={() => setConfirmEnd(true)} disabled={busy} className="inline-flex h-8 items-center rounded-lg bg-[#C1352B] px-3 text-xs font-bold text-white disabled:opacity-60">End event</button>}
@@ -122,7 +129,17 @@ export default function EventRoomPage() {
         <section className="flex min-w-0 flex-1 flex-col">
           {live ? (
             <div className="flex min-h-0 flex-1">
-              <iframe src={video!} allow="camera; microphone; fullscreen; speaker; display-capture" className="h-full min-w-0 flex-1 border-0" title="Live event" />
+              {streaming ? (
+                <div className="flex min-w-0 flex-1 flex-col bg-black">
+                  <iframe src={`https://www.youtube-nocookie.com/embed/${room!.stream!.id}?autoplay=1&rel=0&modestbranding=1&playsinline=1`} allow="autoplay; encrypted-media; picture-in-picture; fullscreen" allowFullScreen className="min-h-0 w-full flex-1 border-0" title="Live stream" />
+                  <p className="flex flex-wrap items-center gap-x-3 gap-y-1 bg-[#0A1B4D] px-4 py-2 text-xs text-[#C9D5FF]">
+                    {room!.overflow ? 'The room is full, so you’re watching the live stream. Ask questions and vote in polls on the right.' : 'You’re watching the live stream.'}
+                    <a href={room!.stream!.url} target="_blank" rel="noopener noreferrer" className="font-bold text-white underline">Open on YouTube</a>
+                  </p>
+                </div>
+              ) : (
+                <iframe src={video!} allow="camera; microphone; fullscreen; speaker; display-capture" className="h-full min-w-0 flex-1 border-0" title="Live event" />
+              )}
               {board && user && room && (
                 <div className="min-w-[300px] max-w-[560px] basis-[42%] border-l border-white/10 bg-white max-md:absolute max-md:inset-0 max-md:z-20 max-md:max-w-none">
                   <WhiteboardPanel classId={`event:${room.id}`} isTeacher={host} userId={user.id} />
@@ -176,14 +193,15 @@ function Lobby({ room, now, host, busy, onStart }: { room: Room | null; now: num
       <p className="mt-1 text-sm text-ink2">{eventTime(room.startsAt)}, {room.durationMins} minutes</p>
       {host ? (
         <>
-          <p className="mx-auto mt-4 max-w-[400px] text-[13.5px] text-ink2">Starting opens the room and tells everyone registered ({room.registered}). You and your co-hosts are on stage; everyone else watches.</p>
+          <p className="mx-auto mt-4 max-w-[400px] text-[13.5px] text-ink2">Starting opens the room and tells everyone registered ({room.registered}{room.streaming ? `, and ${room.streaming} watching the stream` : ''}). You and your co-hosts are on stage; everyone else watches.</p>
+          {room.stream && <p className="mx-auto mt-2 max-w-[400px] text-[12.5px] text-muted">Start the YouTube stream too ({room.streaming} people are waiting for it): <a href={room.stream.url} target="_blank" rel="noopener noreferrer" className="font-semibold text-azure-strong underline">check it’s live</a>.</p>}
           <button type="button" onClick={onStart} disabled={!room.canStart || busy} className="mt-5 inline-flex h-11 items-center rounded-md bg-azure-strong px-5 text-sm font-bold text-on-accent disabled:opacity-50">
             {busy ? 'Starting…' : room.canStart ? 'Start the event' : `You can start from ${eventTime(room.opensAt)}`}
           </button>
         </>
       ) : (
         <p className="mx-auto mt-4 flex max-w-[400px] items-center justify-center gap-2 text-[13px] text-muted" aria-live="polite">
-          <span className="h-2 w-2 animate-pulse rounded-full bg-azure-strong" /> Stay on this page. It opens by itself when the host starts.
+          <span className="h-2 w-2 animate-pulse rounded-full bg-azure-strong" /> {room.overflow ? 'The room is full, so you’ll watch the live stream here. Stay on this page; it opens by itself when the host starts.' : 'Stay on this page. It opens by itself when the host starts.'}
         </p>
       )}
     </div></div>

@@ -85,8 +85,8 @@ export function MyEvents() {
         <section className="rounded-xl border border-line bg-white px-5 py-3">
           <h2 className="py-2 text-[17px] font-extrabold text-navy">Coming up</h2>
           {d.open.length ? d.open.map(e => <EventRow key={e.id} e={e} href={`/events/${e.slug}`}
-            action={e.placesLeft === 0 ? <span className={`${pillBtn} bg-subtle text-muted`}>Full</span>
-              : <button type="button" onClick={() => register(e)} disabled={busy === e.id} className={`${pillBtn} border border-azure-strong text-azure-strong hover:bg-accent-soft disabled:opacity-50`}>{busy === e.id ? 'Registering…' : 'Register'}</button>} />)
+            action={e.placesLeft === 0 && !e.hasStream ? <span className={`${pillBtn} bg-subtle text-muted`}>Full</span>
+              : <button type="button" onClick={() => register(e)} disabled={busy === e.id} className={`${pillBtn} border border-azure-strong text-azure-strong hover:bg-accent-soft disabled:opacity-50`}>{busy === e.id ? 'Registering…' : e.placesLeft === 0 ? 'Watch the stream' : 'Register'}</button>} />)
             : <p className="pb-3 text-[13.5px] text-ink2">No other events scheduled right now.</p>}
         </section>
 

@@ -2125,6 +2125,8 @@ model LiveEvent {
   hostId        String
   host          UserProfile         @relation("EventHost", fields: [hostId], references: [id])
   dailyRoomUrl  String?
+  /// A YouTube live link for people beyond the room's places: they register to watch it on the event page
+  streamUrl     String?
   /// Daily cloud recording, linked by its webhook
   recordingId   String?
   whiteboardSnapshot String?
@@ -2164,6 +2166,8 @@ model EventRegistration {
   createdAt DateTime    @default(now())
   /// First time they were in the room
   joinedAt  DateTime?
+  /// Registered after the places were full: watches the live stream instead of joining the room
+  overflow  Boolean     @default(false)
   event     LiveEvent   @relation(fields: [eventId], references: [id], onDelete: Cascade)
   user      UserProfile @relation(fields: [userId], references: [id])
 

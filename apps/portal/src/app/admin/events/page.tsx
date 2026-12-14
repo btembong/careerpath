@@ -8,13 +8,13 @@ import { Topbar } from '@/components/layout/Topbar';
 import { Tile } from '@/components/events/EventHero';
 import { RichTextEditor } from '@/components/ui/RichTextEditor';
 
-interface Row { id: string; slug: string; title: string; startsAt: string; durationMins: number; status: string; access: string; capacity: number | null; registered: number; attended: number; questions: number; host: string; hasRecording: boolean }
+interface Row { id: string; slug: string; title: string; startsAt: string; durationMins: number; status: string; access: string; capacity: number | null; registered: number; streaming: number; hasStream: boolean; attended: number; questions: number; host: string; hasRecording: boolean }
 interface List { stats: { upcoming: number; registered: number; showUp: number | null; drafts: number }; maxPlaces: number; roomMax: number; events: Row[] }
 interface Speaker { name: string; title: string; email: string; cohost: boolean }
-interface Form { title: string; summary: string; outcomes: string; description: string; programmeId: string; subjectId: string; startsAt: string; durationMins: number; capacity: string; access: string; hostEmail: string; hostTitle: string; speakers: Speaker[] }
+interface Form { title: string; summary: string; outcomes: string; description: string; programmeId: string; subjectId: string; startsAt: string; durationMins: number; capacity: string; access: string; streamUrl: string; hostEmail: string; hostTitle: string; speakers: Speaker[] }
 interface Option { id: string; name: string }
 
-const EMPTY: Form = { title: '', summary: '', outcomes: '', description: '', programmeId: '', subjectId: '', startsAt: '', durationMins: 60, capacity: '', access: 'PUBLIC', hostEmail: '', hostTitle: '', speakers: [] };
+const EMPTY: Form = { title: '', summary: '', outcomes: '', description: '', programmeId: '', subjectId: '', startsAt: '', durationMins: 60, capacity: '', access: 'PUBLIC', streamUrl: '', hostEmail: '', hostTitle: '', speakers: [] };
 const STATUS: Record<string, string> = { DRAFT: 'Draft', PUBLISHED: 'Open', LIVE: 'Live now', ENDED: 'Ended', CANCELLED: 'Cancelled' };
 /** A Date as the value of a datetime-local input, in this computer's time */
 const localInput = (d: string) => { const x = new Date(d); return new Date(x.getTime() - x.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
@@ -23,7 +23,7 @@ const when = (d: string) => new Date(d).toLocaleString('en-GB', { day: 'numeric'
 export default function AdminEventsPage() {
   const [list, setList] = useState<List | null>(null);
   const [editing, setEditing] = useState<{ id: string | null; form: Form } | null>(null);
-  const [people, setPeople] = useState<{ title: string; rows: { name: string; email: string; role: string; registeredAt: string; joinedAt: string | null }[] } | null>(null);
+  const [people, setPeople] = useState<{ title: string; rows: { name: string; email: string; role: string; registeredAt: string; joinedAt: string | null; overflow: boolean }[] } | null>(null);
   const load = useCallback(() => api.get<List>('/admin/events').then(r => setList(r.data)).catch(() => notify.error('Could not load events')), []);
   useEffect(() => { load(); }, [load]);
 
@@ -31,7 +31,7 @@ export default function AdminEventsPage() {
     if (!id) { setEditing({ id: null, form: EMPTY }); return; }
     const r = await api.get(`/admin/events/${id}`);
     const e = r.data;
-    setEditing({ id, form: { title: e.title, summary: e.summary ?? '', outcomes: e.outcomes ?? '', description: e.description ?? '', programmeId: e.programmeId ?? '', subjectId: e.subjectId ?? '', startsAt: localInput(e.startsAt), durationMins: e.durationMins, capacity: e.capacity == null ? '' : String(e.capacity), access: e.access, hostEmail: e.hostEmail, hostTitle: e.hostTitle ?? '', speakers: e.speakers.map((s: any) => ({ name: s.name, title: s.title ?? '', email: s.email ?? '', cohost: s.cohost })) } });
+    setEditing({ id, form: { title: e.title, summary: e.summary ?? '', outcomes: e.outcomes ?? '', description: e.description ?? '', programmeId: e.programmeId ?? '', subjectId: e.subjectId ?? '', startsAt: localInput(e.startsAt), durationMins: e.durationMins, capacity: e.capacity == null ? '' : String(e.capacity), access: e.access, streamUrl: e.streamUrl ?? '', hostEmail: e.hostEmail, hostTitle: e.hostTitle ?? '', speakers: e.speakers.map((s: any) => ({ name: s.name, title: s.title ?? '', email: s.email ?? '', cohost: s.cohost })) } });
   }
   async function action(id: string, what: 'publish' | 'cancel') {
     try { await api.post(`/admin/events/${id}/${what}`); notify.success(what === 'publish' ? 'Registration is open' : 'Event cancelled; everyone registered was told'); load(); }
@@ -67,9 +67,9 @@ export default function AdminEventsPage() {
                     <td className="max-w-[320px] px-4 py-3"><Link href={`/events/${r.slug}`} className="font-semibold text-navy hover:underline">{r.title}</Link>{r.access === 'STUDENTS' && <span className="ml-2 text-xs text-muted">students only</span>}</td>
                     <td className="whitespace-nowrap px-4 py-3 text-ink2">{when(r.startsAt)} · {r.durationMins} min</td>
                     <td className="px-4 py-3 text-ink2">{r.host}</td>
-                    <td className="px-4 py-3 tabular-nums"><button type="button" onClick={() => showPeople(r)} className="font-semibold text-azure-strong hover:underline">{r.registered}{r.capacity != null ? ` / ${r.capacity}` : ''}</button></td>
+                    <td className="px-4 py-3 tabular-nums"><button type="button" onClick={() => showPeople(r)} className="font-semibold text-azure-strong hover:underline">{r.registered}{r.capacity != null ? ` / ${r.capacity}` : ''}</button>{r.streaming > 0 && <span className="block text-xs text-muted">+ {r.streaming} on the stream</span>}{r.hasStream && !r.streaming && <span className="block text-xs text-muted">stream ready</span>}</td>
                     <td className="px-4 py-3 tabular-nums text-ink2">{r.status === 'ENDED' || r.status === 'LIVE' ? r.attended : '–'}</td>
-                    <td className="px-4 py-3"><span className={clsx('rounded-md px-2 py-0.5 text-xs font-bold', r.status === 'LIVE' ? 'bg-[#C1352B] text-white' : r.status === 'DRAFT' || r.status === 'CANCELLED' ? 'bg-subtle text-muted' : 'bg-accent-soft text-azure-strong')}>{STATUS[r.status] ?? r.status}</span></td>
+                    <td className="px-4 py-3"><span className={clsx('whitespace-nowrap rounded-md px-2 py-0.5 text-xs font-bold', r.status === 'LIVE' ? 'bg-[#C1352B] text-white' : r.status === 'DRAFT' || r.status === 'CANCELLED' ? 'bg-subtle text-muted' : 'bg-accent-soft text-azure-strong')}>{STATUS[r.status] ?? r.status}</span></td>
                     <td className="whitespace-nowrap px-4 py-3 text-right">
                       <div className="flex justify-end gap-1.5">
                         {r.status === 'DRAFT' && <button type="button" onClick={() => action(r.id, 'publish')} className="h-8 rounded-md bg-azure-strong px-3 text-[12.5px] font-bold text-on-accent">Publish</button>}
@@ -92,12 +92,13 @@ export default function AdminEventsPage() {
       {people && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[rgba(7,15,40,0.55)] p-4" role="dialog" aria-modal="true" aria-label="Registrations">
           <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl bg-white">
-            <div className="flex items-center gap-3 border-b border-line px-5 py-3.5"><p className="min-w-0 flex-1 truncate font-bold text-navy">{people.title} · {people.rows.length} registered</p><button type="button" onClick={() => setPeople(null)} className="text-sm font-semibold text-muted hover:text-navy">Close</button></div>
+            <div className="flex items-center gap-3 border-b border-line px-5 py-3.5"><p className="min-w-0 flex-1 truncate font-bold text-navy">{people.title} · {people.rows.filter(p => !p.overflow).length} in the room{people.rows.some(p => p.overflow) ? ` · ${people.rows.filter(p => p.overflow).length} on the stream` : ''}</p><button type="button" onClick={() => setPeople(null)} className="text-sm font-semibold text-muted hover:text-navy">Close</button></div>
             <div className="overflow-y-auto">
               {people.rows.map(p => (
                 <div key={p.email} className="flex items-center gap-3 border-b border-line px-5 py-2.5 text-[13.5px] last:border-0">
                   <span className="min-w-0 flex-1"><b className="text-navy">{p.name}</b> <span className="text-muted">{p.email}</span></span>
                   <span className="text-xs text-muted">{p.role.toLowerCase().replace('_', ' ')}</span>
+                  {p.overflow && <span className="rounded-md bg-subtle px-2 py-0.5 text-xs font-bold text-navy">Stream</span>}
                   <span className={clsx('rounded-md px-2 py-0.5 text-xs font-bold', p.joinedAt ? 'bg-accent-soft text-azure-strong' : 'bg-subtle text-muted')}>{p.joinedAt ? 'Joined' : 'Not joined'}</span>
                 </div>
               ))}
@@ -129,7 +130,7 @@ function EventForm({ id, initial, maxPlaces, onClose, onSaved }: { id: string | 
     const body = {
       title: f.title, summary: f.summary || null, outcomes: f.outcomes || null, description: f.description || null, programmeId: f.programmeId || null, subjectId: f.subjectId || null,
       startsAt: f.startsAt ? new Date(f.startsAt).toISOString() : '', durationMins: Number(f.durationMins), capacity: f.capacity ? Number(f.capacity) : null,
-      access: f.access, hostEmail: f.hostEmail, hostTitle: f.hostTitle || null,
+      access: f.access, streamUrl: f.streamUrl.trim() || null, hostEmail: f.hostEmail, hostTitle: f.hostTitle || null,
       speakers: f.speakers.filter(s => s.name.trim()).map(s => ({ name: s.name, title: s.title || null, email: s.email || null, cohost: s.cohost })),
     };
     try {
@@ -160,6 +161,9 @@ function EventForm({ id, initial, maxPlaces, onClose, onSaved }: { id: string | 
             <label className={label}>Places <span className="font-normal text-muted">up to {maxPlaces}</span><input type="number" min={1} max={maxPlaces} value={f.capacity} onChange={e => set('capacity', e.target.value)} placeholder={`${maxPlaces}`} className="input-base" /></label>
             <label className={label}>Who can register<select value={f.access} onChange={e => set('access', e.target.value)} className="input-base"><option value="PUBLIC">Anyone (an account is made when they sign up)</option><option value="STUDENTS">Students only</option></select></label>
           </div>
+          <label className={label}>Live stream for when the room is full <span className="font-normal text-muted">optional · a YouTube Live link. Once the places are taken, people register to watch it on the event page, with the same Q&amp;A and polls. Stream the room to YouTube with StreamYard or OBS.</span>
+            <input value={f.streamUrl} onChange={e => set('streamUrl', e.target.value)} placeholder="https://www.youtube.com/live/…" className="input-base" />
+          </label>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className={label}>Host’s account email<input value={f.hostEmail} onChange={e => set('hostEmail', e.target.value)} placeholder="teacher@…" className="input-base" /></label>
             <label className={label}>Host shown as<input value={f.hostTitle} onChange={e => set('hostTitle', e.target.value)} placeholder="Biology teacher" className="input-base" /></label>
