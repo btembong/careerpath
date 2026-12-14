@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useParams, usePathname } from 'next/navigation';
 import { notify } from '@/lib/notify';
 import { Topbar } from '@/components/layout/Topbar';
@@ -8,15 +8,17 @@ import { Button } from '@/components/ui/Button';
 import { Icon } from '@/components/ui/Icon';
 import { SkeletonTopbar } from '@/components/ui/Skeleton';
 import api from '@/lib/api';
+import { uploadImage } from '@/lib/upload-image';
 
-interface Option { id: string; text: string; }
+/** An answer choice: words, a picture, or both */
+interface Option { id: string; text: string; imageUrl?: string }
 type QType = 'MCQ' | 'SHORT_ANSWER' | 'WRITTEN' | 'STRUCTURED';
 /** A structured question's part: its own question, marks and marking scheme */
 interface Part { label: string; text: string; marks: number; markScheme: string }
 interface Question {
   id: string; questionText: string; type: QType | string;
   options: Option[] | null; correctAnswer: string; explanation: string | null;
-  sortOrder: number; videoAtSec?: number | null; points?: number; imageUrl?: string | null; wpQuestionId?: number | null; parts?: Part[] | null;
+  sortOrder: number; videoAtSec?: number | null; points?: number; imageUrl?: string | null; imageAlt?: string | null; wpQuestionId?: number | null; parts?: Part[] | null;
 }
 interface QuizConfig {
   passMark: number | null; timeLimitSecs: number | null;
@@ -25,7 +27,7 @@ interface QuizConfig {
   type: string;
 }
 /** What the save sends to the API, for a new question or an edited one */
-interface QuestionBody { questionText: string; type: QType; options: Option[] | null; correctAnswer: string; explanation: string | null; points: number; videoAtSec?: number | null; parts?: Part[] }
+interface QuestionBody { questionText: string; type: QType; options: Option[] | null; correctAnswer: string; explanation: string | null; points: number; videoAtSec?: number | null; parts?: Part[]; imageUrl: string | null; imageAlt: string | null }
 
 const LETTERS = 'abcdefgh';
 const TYPE_LABEL: Record<string, string> = { MCQ: 'Multiple choice', SHORT_ANSWER: 'Short answer', WRITTEN: 'Written', STRUCTURED: 'Structured' };
@@ -264,7 +266,7 @@ export default function QuizBuilderPage() {
                         </button>
                       </div>
                     </div>
-                    {q.imageUrl && <img src={q.imageUrl} alt="" className="max-h-40 rounded-lg border border-cloud" />}
+                    {q.imageUrl && <img src={q.imageUrl} alt={q.imageAlt ?? 'Diagram for this question'} className="max-h-48 max-w-full rounded-lg border border-cloud bg-white object-contain" />}
                     {q.type === 'MCQ' && q.options && (
                       <div className="grid grid-cols-2 gap-1.5">
                         {(q.options as Option[]).map(opt => (
@@ -272,6 +274,7 @@ export default function QuizBuilderPage() {
                             className={`rounded-lg border px-3 py-1.5 text-xs ${opt.id === q.correctAnswer ? 'border-emerald-500/60 bg-emerald-500/10 text-emerald-600 font-semibold' : 'border-cloud text-navy/70'}`}>
                             <span className="font-bold uppercase mr-1.5">{opt.id}.</span>{opt.text}
                             {opt.id === q.correctAnswer && <span className="ml-1 text-emerald-600">✓</span>}
+                            {opt.imageUrl && <img src={opt.imageUrl} alt={opt.text || `Answer ${opt.id.toUpperCase()}`} className="mt-1.5 max-h-24 max-w-full rounded-md border border-cloud bg-white object-contain" />}
                           </div>
                         ))}
                       </div>
@@ -357,7 +360,7 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
   onSave: (body: QuestionBody) => Promise<void>; onCancel: () => void;
 }) {
   const startOptions = initial?.type === 'MCQ' && initial.options?.length
-    ? initial.options.map(o => ({ id: o.id, text: o.text }))
+    ? initial.options.map(o => ({ id: o.id, text: o.text ?? '', ...(o.imageUrl && { imageUrl: o.imageUrl }) }))
     : LETTERS.slice(0, 4).split('').map(id => ({ id, text: '' }));
   const [type, setType] = useState<QType>(isPractice ? 'MCQ' : ((initial && EDITABLE.has(initial.type) ? initial.type : 'MCQ') as QType));
   const [text, setText] = useState(initial?.questionText ?? '');
@@ -369,12 +372,14 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
   const [at, setAt] = useState(initial?.videoAtSec != null ? fmtAt(initial.videoAtSec) : '');
   const [parts, setParts] = useState<Part[]>(initial?.type === 'STRUCTURED' && initial.parts?.length ? initial.parts.map(p => ({ ...p })) : [{ label: '(a)', text: '', marks: 2, markScheme: '' }, { label: '(b)', text: '', marks: 2, markScheme: '' }]);
   const putPart = (i: number, patch: Partial<Part>) => setParts(cur => cur.map((p, n) => (n === i ? { ...p, ...patch } : p)));
+  const [image, setImage] = useState<string | null>(initial?.imageUrl ?? null);
+  const [imageAlt, setImageAlt] = useState(initial?.imageAlt ?? '');
   const [saving, setSaving] = useState(false);
 
   // Letters stay a, b, c… in order, so removing one re-letters the rest and keeps the right answer on its choice
   function removeOption(id: string) {
     const kept = options.filter(o => o.id !== id);
-    const relettered = kept.map((o, i) => ({ id: LETTERS[i], text: o.text }));
+    const relettered = kept.map((o, i) => ({ ...o, id: LETTERS[i] }));
     const oldIndex = kept.findIndex(o => o.id === correct);
     setOptions(relettered);
     setCorrect(oldIndex >= 0 ? LETTERS[oldIndex] : 'a');
@@ -384,7 +389,8 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
     e.preventDefault();
     const videoAtSec = lessonType === 'VIDEO' ? parseAt(at) : null;
     if (Number.isNaN(videoAtSec)) { notify.error('Use mm:ss for the video moment, e.g. 2:15'); return; }
-    const filled = options.filter(o => o.text.trim());
+    // A choice counts when it has words or a picture
+    const filled = options.filter(o => o.text.trim() || o.imageUrl);
     if (type === 'MCQ') {
       if (filled.length < 2) { notify.error('Give at least two answers'); return; }
       if (!filled.some(o => o.id === correct)) { notify.error('Mark the right answer (it can’t be an empty one)'); return; }
@@ -402,7 +408,8 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
       await onSave({
         questionText: text.trim(),
         type,
-        options: type === 'MCQ' ? filled.map(o => ({ id: o.id, text: o.text.trim() })) : null,
+        options: type === 'MCQ' ? filled.map(o => ({ id: o.id, text: o.text.trim(), ...(o.imageUrl && { imageUrl: o.imageUrl }) })) : null,
+        imageUrl: image, imageAlt: image ? imageAlt.trim() || null : null,
         correctAnswer: type === 'MCQ' ? correct : type === 'STRUCTURED' ? '' : answer.trim(),
         ...(type === 'STRUCTURED' && { parts: parts.map((p, i) => ({ label: p.label.trim() || partLabel(i), text: p.text.trim(), marks: p.marks, markScheme: p.markScheme.trim() })) }),
         explanation: explanation.trim() || null,
@@ -429,7 +436,13 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
       <div>
         <label className={small}>{type === 'STRUCTURED' ? 'Main question (the passage, data or situation the parts refer to) *' : 'Question *'}</label>
         <textarea value={text} onChange={e => setText(e.target.value)} required rows={3} placeholder="Enter the question text…" className={`${field} resize-y`} />
-        {initial?.imageUrl && <img src={initial.imageUrl} alt="" className="mt-2 max-h-32 rounded-lg border border-cloud" />}
+        <div className="mt-2 space-y-2">
+          <ImagePick value={image} onChange={setImage} label="diagram" />
+          {image && (
+            <input value={imageAlt} onChange={e => setImageAlt(e.target.value)} maxLength={300} aria-label="What the diagram shows"
+              placeholder="What the diagram shows, in words (for students who can’t see it well), e.g. A plant cell with its parts labelled A to F" className={`${field} text-xs`} />
+          )}
+        </div>
       </div>
 
       {type === 'MCQ' && (
@@ -441,8 +454,12 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
                 className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full border-2 font-bold text-[10px] transition ${correct === opt.id ? 'border-azure bg-azure text-white' : 'border-cloud text-royal/40'}`}>
                 {opt.id.toUpperCase()}
               </button>
-              <input value={opt.text} onChange={e => setOptions(prev => prev.map(o => o.id === opt.id ? { ...o, text: e.target.value } : o))}
-                placeholder={`Answer ${opt.id.toUpperCase()}…`} className={`${field} py-1.5`} />
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <input value={opt.text} onChange={e => setOptions(prev => prev.map(o => o.id === opt.id ? { ...o, text: e.target.value } : o))}
+                  placeholder={opt.imageUrl ? `Words for answer ${opt.id.toUpperCase()} (optional)` : `Answer ${opt.id.toUpperCase()}…`} className={`${field} py-1.5`} />
+                {opt.imageUrl && <ImagePick value={opt.imageUrl} onChange={url => setOptions(prev => prev.map(o => o.id === opt.id ? { ...o, imageUrl: url ?? undefined } : o))} label={`picture for answer ${opt.id.toUpperCase()}`} small />}
+              </div>
+              {!opt.imageUrl && <ImagePick value={null} onChange={url => setOptions(prev => prev.map(o => o.id === opt.id ? { ...o, imageUrl: url ?? undefined } : o))} label={`picture for answer ${opt.id.toUpperCase()}`} iconOnly />}
               {correct === opt.id && <span className="text-[10px] font-bold text-azure flex-shrink-0">✓ Right</span>}
               {options.length > 2 && (
                 <button type="button" onClick={() => removeOption(opt.id)} aria-label={`Remove answer ${opt.id.toUpperCase()}`} className="rounded-lg p-1 text-royal/30 hover:text-red-500">
@@ -452,7 +469,7 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
             </div>
           ))}
           <div className="flex items-center justify-between gap-2">
-            <p className="text-[10px] text-royal/40">Click a letter to mark the right answer.</p>
+            <p className="text-[10px] text-royal/40">Click a letter to mark the right answer. An answer can be words, a picture, or both.</p>
             {options.length < LETTERS.length && (
               <button type="button" onClick={() => setOptions(prev => [...prev, { id: LETTERS[prev.length], text: '' }])} className="text-xs font-bold text-azure">+ Add an answer</button>
             )}
@@ -525,5 +542,50 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
         <Button type="button" size="sm" variant="secondary" onClick={onCancel}>Cancel</Button>
       </div>
     </form>
+  );
+}
+
+/**
+ * Add, replace or remove a picture: a question's diagram, or a picture on an answer choice.
+ * iconOnly: just a small picture button (for an answer without one yet); small: a compact preview.
+ */
+function ImagePick({ value, onChange, label, small, iconOnly }: { value: string | null; onChange: (url: string | null) => void; label: string; small?: boolean; iconOnly?: boolean }) {
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+  async function pick(file: File | undefined) {
+    if (!file) return;
+    setBusy(true);
+    try { onChange(await uploadImage(file)); }
+    catch (err: any) { notify.error(err?.response?.data?.message ?? err?.message ?? 'Could not upload the picture'); }
+    finally { setBusy(false); if (inputRef.current) inputRef.current.value = ''; }
+  }
+  const input = <input ref={inputRef} type="file" accept="image/png,image/jpeg,image/webp,image/gif" className="hidden" onChange={e => pick(e.target.files?.[0])} />;
+  if (iconOnly) return (
+    <>
+      {input}
+      <button type="button" onClick={() => inputRef.current?.click()} disabled={busy} aria-label={`Add a ${label}`} title={`Add a ${label}`}
+        className="flex-shrink-0 rounded-lg p-1 text-royal/40 hover:text-azure disabled:opacity-50">
+        {busy ? <span className="block h-3 w-3 animate-spin rounded-full border-2 border-azure border-t-transparent" /> : <Icon name="image" size={14} />}
+      </button>
+    </>
+  );
+  if (!value) return (
+    <>
+      {input}
+      <button type="button" onClick={() => inputRef.current?.click()} disabled={busy}
+        className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-cloud py-3 text-xs font-semibold text-royal/50 hover:border-azure hover:text-azure disabled:opacity-60">
+        <Icon name="image" size={14} /> {busy ? 'Uploading…' : `Add a ${label} (PNG or JPG; a photo of a drawing works)`}
+      </button>
+    </>
+  );
+  return (
+    <div className="flex items-start gap-3">
+      {input}
+      <img src={value} alt="" className={`${small ? 'max-h-20' : 'max-h-48'} max-w-[70%] rounded-lg border border-cloud bg-white object-contain`} />
+      <div className="flex flex-col gap-1.5">
+        <button type="button" onClick={() => inputRef.current?.click()} disabled={busy} className="text-left text-xs font-bold text-azure disabled:opacity-60">{busy ? 'Uploading…' : 'Replace'}</button>
+        <button type="button" onClick={() => onChange(null)} disabled={busy} className="text-left text-xs font-semibold text-royal/50 hover:text-red-500">Remove</button>
+      </div>
+    </div>
   );
 }

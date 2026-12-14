@@ -2,9 +2,10 @@
 import { useEffect, useState } from 'react';
 import { Icon } from '@/components/ui/Icon';
 import api from '@/lib/api';
+import { QuestionPicture } from './QuestionPicture';
 
-interface Option { id: string; text: string; }
-interface PracticeQuestion { id: string; questionText: string; options: Option[] | null; imageUrl: string | null; }
+interface Option { id: string; text: string; imageUrl?: string }
+interface PracticeQuestion { id: string; questionText: string; options: Option[] | null; imageUrl: string | null; imageAlt?: string | null; }
 interface PracticeResult {
   questionId: string; yourAnswer: string | null; correctAnswer: string; isCorrect: boolean;
   explanation: string | null; videoAtSec: number | null;
@@ -75,6 +76,7 @@ export function LessonPractice({ courseId, lessonId, onSeek }: {
           return (
             <li key={q.id} className="space-y-2">
               <p className="text-sm font-semibold leading-relaxed">{qi + 1}. {q.questionText}</p>
+              {q.imageUrl && <QuestionPicture src={q.imageUrl} alt={q.imageAlt || 'Diagram for this question'} className="max-h-72" />}
               <div className="grid gap-1.5" role="radiogroup" aria-label={`Question ${qi + 1}`}>
                 {(q.options ?? []).map(o => {
                   const chosen = answers[q.id] === o.id;
@@ -95,7 +97,10 @@ export function LessonPractice({ courseId, lessonId, onSeek }: {
                           : 'border-[var(--pl-divider)] hover:border-azure/50'}`}
                     >
                       <span className={`h-4 w-4 flex-shrink-0 rounded-full border-2 ${chosen ? 'border-azure bg-azure' : 'border-[var(--pl-faint)]'}`} />
-                      <span className="flex-1">{o.text}</span>
+                      <span className="min-w-0 flex-1 space-y-2">
+                        {o.text && <span className="block">{o.text}</span>}
+                        {o.imageUrl && <img src={o.imageUrl} alt={o.text || `Answer ${o.id.toUpperCase()}`} loading="lazy" className="block max-h-40 max-w-full rounded-lg bg-white object-contain" />}
+                      </span>
                       {isRight && <Icon name="check" size={14} className="text-emerald-500" />}
                       {isWrongPick && <Icon name="close" size={14} className="text-red-500" />}
                     </button>

@@ -3,6 +3,7 @@ import { UserProfile } from '@prisma/client';
 import { UserRole } from '@cpa/shared';
 import { PrismaService } from '../prisma/prisma.service';
 import { isHandMarked, partAnswers, partsOf } from '../platform-courses/question-parts';
+import { choiceLabel } from '../platform-courses/question-media';
 import { PlatformCoursesService } from '../platform-courses/platform-courses.service';
 import { GamificationService } from '../gamification/gamification.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -115,8 +116,7 @@ export class GradingService {
       attempt.lessonId ? this.prisma.lesson.findUnique({ where: { id: attempt.lessonId }, select: { title: true, passMark: true } }) : null,
       this.prisma.platformCourse.findUnique({ where: { id: attempt.courseId }, select: { title: true } }),
     ]);
-    const optionText = (q: (typeof questions)[number], id: string | undefined) =>
-      Array.isArray(q.options) ? ((q.options as any[]).find(o => o?.id === id)?.text ?? id ?? null) : (id ?? null);
+    const optionText = (q: (typeof questions)[number], id: string | undefined) => choiceLabel(q.options, id);
     return {
       id: attempt.id, submittedAt: attempt.submittedAt, isFullyGraded: attempt.isFullyGraded,
       feedback: attempt.feedback, autoScore: attempt.autoScore, manualScore: attempt.manualScore,
@@ -127,7 +127,7 @@ export class GradingService {
         const given = answers[q.id];
         const auto = !isHandMarked(q.type);
         return {
-          id: q.id, type: q.type, questionText: q.questionText, points: q.points,
+          id: q.id, type: q.type, questionText: q.questionText, points: q.points, imageUrl: q.imageUrl, imageAlt: q.imageAlt,
           answer: q.type === 'MCQ' ? optionText(q, given) : (given ?? null),
           correctAnswer: q.type === 'MCQ' ? optionText(q, q.correctAnswer) : (q.correctAnswer || null),
           isCorrect: auto ? this.autoCorrect(q.type, given, q.correctAnswer) : null,

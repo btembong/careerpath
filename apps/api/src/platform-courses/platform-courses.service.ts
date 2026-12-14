@@ -3,6 +3,7 @@ import {
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
 import { cleanParts, isHandMarked, partAnswers, partsForStudents } from './question-parts';
+import { cleanImageUrl, cleanOptions } from './question-media';
 import { canReview } from '../auth/reviewers';
 import { Prisma, UserProfile, CourseStatus, CourseSource, UserRole } from '@prisma/client';
 import { WordPressService } from '../wordpress/wordpress.service';
@@ -747,9 +748,12 @@ export class PlatformCoursesService {
       data.questionText = text;
     }
     if (dto.options !== undefined) {
-      if (dto.options !== null && (!Array.isArray(dto.options) || dto.options.length > 8)) throw new BadRequestException('options must be a list of up to 8 choices');
-      data.options = dto.options ?? Prisma.DbNull;
+      // Each choice has words, a picture, or both
+      data.options = dto.options === null ? Prisma.DbNull : (cleanOptions(dto.options) as unknown as Prisma.InputJsonValue);
     }
+    // A diagram for the question, and what it shows in words
+    if (dto.imageUrl !== undefined) data.imageUrl = cleanImageUrl(dto.imageUrl);
+    if (dto.imageAlt !== undefined) data.imageAlt = String(dto.imageAlt ?? '').trim().slice(0, 300) || null;
     if (!partial || dto.correctAnswer !== undefined) data.correctAnswer = String(dto.correctAnswer ?? '');
     if (dto.explanation !== undefined) data.explanation = dto.explanation ? String(dto.explanation).slice(0, 4000) : null;
     if (dto.points !== undefined) {
@@ -841,7 +845,7 @@ export class PlatformCoursesService {
       this.prisma.questionBank.findMany({
         where: { lessonId, type: 'MCQ' },
         orderBy: { sortOrder: 'asc' },
-        select: { id: true, questionText: true, options: true, imageUrl: true },
+        select: { id: true, questionText: true, options: true, imageUrl: true, imageAlt: true },
       }),
       this.prisma.practiceAttempt.findMany({ where: { studentId, lessonId }, select: { score: true, total: true } }),
     ]);
@@ -932,6 +936,7 @@ export class PlatformCoursesService {
       questionId: q.id,
       questionText: q.questionText,
       type: q.type,
+      imageUrl: q.imageUrl, imageAlt: q.imageAlt,
       options: q.options,
       yourAnswer: answersJson[q.id] ?? null,
       // A structured answer: each part with what the student wrote (no marking scheme)

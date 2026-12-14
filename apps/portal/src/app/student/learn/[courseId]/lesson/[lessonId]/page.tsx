@@ -8,6 +8,7 @@ import { SkeletonTopbar } from '@/components/ui/Skeleton';
 import { VideoPlayer, type Chapter, type VideoPlayerHandle } from '@/components/ui/VideoPlayer';
 import { LessonMediaExtras } from '@/components/learning/LessonMediaExtras';
 import { LessonPractice } from '@/components/learning/LessonPractice';
+import { QuestionPicture } from '@/components/learning/QuestionPicture';
 import { parseVideoUrl } from '@cpa/shared';
 import { useAuth } from '@/hooks/useAuth';
 import api from '@/lib/api';
@@ -37,7 +38,9 @@ interface ProgressData {
 }
 interface QuizQuestion {
   id: string; questionText: string; type: 'MCQ' | 'SHORT_ANSWER' | 'WRITTEN' | 'STRUCTURED';
-  options: { id: string; text: string }[] | null;
+  /** A diagram for the question; answers can have pictures too */
+  imageUrl?: string | null; imageAlt?: string | null;
+  options: { id: string; text: string; imageUrl?: string }[] | null;
   /** Structured: the parts to answer, each with its marks */
   parts?: { label: string; text: string; marks: number }[] | null;
 }
@@ -46,7 +49,8 @@ const partList = (v: string | null | undefined): string[] => { try { const x = J
 const HAND_MARKED = (t: string) => t === 'WRITTEN' || t === 'STRUCTURED';
 interface QuizResult {
   questionId: string; questionText: string; type: string;
-  options: { id: string; text: string }[] | null;
+  imageUrl?: string | null; imageAlt?: string | null;
+  options: { id: string; text: string; imageUrl?: string }[] | null;
   yourAnswer: string | null; correctAnswer: string | null;
   isCorrect: boolean | null; explanation: string | null;
   parts?: { label: string; text: string; marks: number; answer: string }[] | null;
@@ -1087,6 +1091,7 @@ function QuizContent({
               <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-lg bg-azure/20 text-xs font-black text-azure">{idx + 1}</span>
               <p className="text-sm font-semibold text-white leading-relaxed select-none">{q.questionText}</p>
             </div>
+            {q.imageUrl && <div className="pl-9"><QuestionPicture src={q.imageUrl} alt={q.imageAlt || 'Diagram for this question'} className="max-h-80" /><p className="mt-1 text-[11px] text-[var(--pl-sub)]">Tap the diagram to enlarge it.</p></div>}
             {q.type === 'STRUCTURED' && q.parts ? (
               <div className="space-y-3 pl-9">
                 {q.parts.map((p, pi) => {
@@ -1117,7 +1122,10 @@ function QuizContent({
                       <span className={`flex h-5 w-5 flex-shrink-0 items-center justify-center rounded-full border-2 text-[10px] font-bold ${selected ? 'border-azure bg-azure text-white' : 'border-[var(--pl-divider)]'}`}>
                         {opt.id.toUpperCase()}
                       </span>
-                      {opt.text}
+                      <span className="min-w-0 flex-1 space-y-2">
+                        {opt.text && <span className="block">{opt.text}</span>}
+                        {opt.imageUrl && <img src={opt.imageUrl} alt={opt.text || `Answer ${opt.id.toUpperCase()}`} loading="lazy" className="block max-h-44 max-w-full rounded-lg bg-white object-contain" />}
+                      </span>
                     </button>
                   );
                 })}
@@ -1182,6 +1190,7 @@ function QuizContent({
               </span>
               <p className="text-sm font-semibold text-white">{r.questionText}</p>
             </div>
+            {r.imageUrl && <div className="pl-9"><QuestionPicture src={r.imageUrl} alt={r.imageAlt || 'Diagram for this question'} className="max-h-56" /></div>}
             {r.type === 'MCQ' && r.options && (
               <div className="space-y-1.5 pl-9">
                 {r.options.map(opt => {
@@ -1194,7 +1203,10 @@ function QuizContent({
                       'text-white/40'
                     }`}>
                       <span className="font-bold w-4">{opt.id.toUpperCase()}.</span>
-                      {opt.text}
+                      <span className="min-w-0 space-y-1.5">
+                        {opt.text && <span className="block">{opt.text}</span>}
+                        {opt.imageUrl && <QuestionPicture src={opt.imageUrl} alt={opt.text || `Answer ${opt.id.toUpperCase()}`} className="max-h-28" />}
+                      </span>
                       {isCorrect && <span className="ml-auto text-green-400">✓ Correct</span>}
                       {isYours && !isCorrect && <span className="ml-auto text-red-400">← Your answer</span>}
                     </div>

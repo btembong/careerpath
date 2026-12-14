@@ -548,7 +548,10 @@ model QuestionBank {
   sortOrder      Int                 @default(0)
   createdAt      DateTime            @default(now())
   difficulty     QuestionDifficulty  @default(MEDIUM)
+  /// A diagram for the question; answer choices can carry their own (options[].imageUrl)
   imageUrl       String?
+  /// What the diagram shows, in words, for students who can't see it well
+  imageAlt       String?
   points         Int                 @default(1)
   tags           String[]            @default([])
   /// Practice questions on video lessons: where in the video this is explained (seconds)

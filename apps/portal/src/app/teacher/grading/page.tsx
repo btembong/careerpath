@@ -7,6 +7,7 @@ import { Topbar } from '@/components/layout/Topbar';
 import { Button } from '@/components/ui/Button';
 import { notify } from '@/lib/notify';
 import api from '@/lib/api';
+import { QuestionPicture } from '@/components/learning/QuestionPicture';
 import { TeacherGradingHero } from '@/components/hero/TeacherHeroes';
 
 interface Who { id: string; name: string; avatarUrl: string | null }
@@ -18,7 +19,7 @@ interface Level { points: number; label: string }
 interface Rubric { id: string; total: number; criteria: { id: string; title: string; weight: number; descriptors: Level[] }[] }
 interface QuizDetail {
   id: string; feedback: string | null; autoScore: number; title: string; course: string; passMark: number; totalPoints: number;
-  questions: { id: string; type: string; questionText: string; points: number; answer: string | null; correctAnswer: string | null; isCorrect: boolean | null;
+  questions: { id: string; type: string; questionText: string; points: number; imageUrl?: string | null; imageAlt?: string | null; answer: string | null; correctAnswer: string | null; isCorrect: boolean | null;
     /** Structured: each part with its marks, marking scheme and the student's answer */
     parts?: { label: string; text: string; marks: number; markScheme: string; answer: string }[] | null }[];
 }
@@ -248,6 +249,7 @@ function QuizGrader({ item, pos, onSkip, onDone }: { item: Extract<Item, { kind:
             <section key={w.id} className="flex flex-col gap-2 rounded-lg border border-line bg-white p-4">
               <p className="text-xs font-semibold uppercase tracking-[0.06em] text-muted">{w.type === 'STRUCTURED' ? 'Structured question' : 'Written answer'} {i + 1} of {written.length} · {w.points} mark{w.points === 1 ? '' : 's'}{w.type === 'STRUCTURED' && markOf(w) != null ? ` · given ${markOf(w)}` : ''}</p>
               <p className="whitespace-pre-wrap text-[14px] font-semibold text-navy">{w.questionText}</p>
+              {w.imageUrl && <QuestionPicture src={w.imageUrl} alt={w.imageAlt || 'Diagram for this question'} className="max-h-56" />}
               {w.type === 'STRUCTURED' && w.parts ? w.parts.map((p, pi) => (
                 <div key={pi} className="flex flex-col gap-1.5 border-t border-line pt-2.5">
                   <p className="text-[13.5px] text-navy"><b className="mr-1">{p.label}</b>{p.text} <span className="text-muted">[{p.marks}]</span></p>
