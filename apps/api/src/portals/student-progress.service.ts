@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { isHandMarked, partAnswers, partsOf } from '../platform-courses/question-parts';
 
 const DAY = 86_400_000;
 /** Days kept free before the exam for past papers */
@@ -67,7 +68,7 @@ export class StudentProgressService {
     for (const a of attempts) {
       const answers = (a.answersJson ?? {}) as Record<string, unknown>;
       for (const q of questions) {
-        if (q.type === 'WRITTEN') continue;
+        if (isHandMarked(q.type)) continue;
         if ((a.lessonId ? q.lessonId !== a.lessonId : q.courseId !== a.courseId || q.lessonId) || !(q.id in answers)) continue;
         if (!this.isRight(q as Question, answers[q.id])) misses.set(q.id, (misses.get(q.id) ?? 0) + 1);
       }
@@ -112,10 +113,13 @@ export class StudentProgressService {
       passMark: lesson?.passMark ?? null, feedback: a.feedback, writtenMarks: a.isFullyGraded ? a.manualScore : null,
       questions: questions.map(q => {
         const given = answers[q.id];
-        const written = q.type === 'WRITTEN';
+        const written = isHandMarked(q.type);
         return {
           id: q.id, type: q.type, text: q.questionText, points: q.points,
-          yourAnswer: q.type === 'MCQ' ? this.optionText(q as Question, given) : (given == null ? null : String(given)),
+          yourAnswer: q.type === 'MCQ' ? this.optionText(q as Question, given)
+            // Structured: each part's label with what they wrote
+            : q.type === 'STRUCTURED' ? (given == null ? null : partsOf(q.parts).map((p, i) => `${p.label} ${partAnswers(given)[i] || '(no answer)'}`).join(' · '))
+            : (given == null ? null : String(given)),
           // Answers are only shown once the attempt is marked
           correctAnswer: written || !a.isFullyGraded ? null : q.type === 'MCQ' ? this.optionText(q as Question, q.correctAnswer) : q.correctAnswer.split('|')[0],
           isCorrect: written ? null : this.isRight(q as Question, given),

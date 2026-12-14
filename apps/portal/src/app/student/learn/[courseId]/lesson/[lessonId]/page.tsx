@@ -36,14 +36,20 @@ interface ProgressData {
   modules: Module[];
 }
 interface QuizQuestion {
-  id: string; questionText: string; type: 'MCQ' | 'SHORT_ANSWER' | 'WRITTEN';
+  id: string; questionText: string; type: 'MCQ' | 'SHORT_ANSWER' | 'WRITTEN' | 'STRUCTURED';
   options: { id: string; text: string }[] | null;
+  /** Structured: the parts to answer, each with its marks */
+  parts?: { label: string; text: string; marks: number }[] | null;
 }
+/** A structured answer is kept as JSON text: one answer per part */
+const partList = (v: string | null | undefined): string[] => { try { const x = JSON.parse(v ?? ''); return Array.isArray(x) ? x.map(String) : []; } catch { return []; } };
+const HAND_MARKED = (t: string) => t === 'WRITTEN' || t === 'STRUCTURED';
 interface QuizResult {
   questionId: string; questionText: string; type: string;
   options: { id: string; text: string }[] | null;
   yourAnswer: string | null; correctAnswer: string | null;
   isCorrect: boolean | null; explanation: string | null;
+  parts?: { label: string; text: string; marks: number; answer: string }[] | null;
 }
 interface QuizAttemptSummary {
   id: string; autoScore: number; finalScore: number; maxScore: number;
@@ -1081,7 +1087,24 @@ function QuizContent({
               <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-lg bg-azure/20 text-xs font-black text-azure">{idx + 1}</span>
               <p className="text-sm font-semibold text-white leading-relaxed select-none">{q.questionText}</p>
             </div>
-            {q.type === 'MCQ' && q.options ? (
+            {q.type === 'STRUCTURED' && q.parts ? (
+              <div className="space-y-3 pl-9">
+                {q.parts.map((p, pi) => {
+                  const list = partList(quizAnswers[q.id]);
+                  return (
+                    <div key={pi} className="space-y-1.5">
+                      <p className="text-sm text-white/80"><b className="mr-1.5 text-white">{p.label}</b>{p.text} <span className="text-xs text-[var(--pl-sub)]">[{p.marks} mark{p.marks === 1 ? '' : 's'}]</span></p>
+                      <textarea
+                        value={list[pi] ?? ''}
+                        onChange={e => { const next = q.parts!.map((_, n) => (n === pi ? e.target.value : list[n] ?? '')); setQuizAnswers({ ...quizAnswers, [q.id]: JSON.stringify(next) }); }}
+                        rows={3} placeholder={`Your answer to ${p.label}…`} aria-label={`Answer to part ${p.label}`}
+                        className="w-full rounded-xl bg-[var(--pl-input)] border border-[var(--pl-divider)] px-4 py-3 text-sm text-white placeholder:text-white/30 focus:outline-none focus:border-azure resize-y transition-colors"
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+            ) : q.type === 'MCQ' && q.options ? (
               <div className="space-y-2 pl-9">
                 {q.options.map(opt => {
                   const selected = quizAnswers[q.id] === opt.id;
@@ -1124,7 +1147,7 @@ function QuizContent({
 
   // ── Results ───────────────────────────────────────────────
   if (quizState === 'submitted' && quizResults && quizScore) {
-    const mcqResults = quizResults.filter(r => r.type !== 'WRITTEN');
+    const mcqResults = quizResults.filter(r => !HAND_MARKED(r.type));
     const correctCount = mcqResults.filter(r => r.isCorrect).length;
 
     return (
@@ -1153,9 +1176,9 @@ function QuizContent({
           <div key={r.questionId} className="bg-[var(--pl-card)] border border-[var(--pl-divider)] rounded-2xl p-5 space-y-3">
             <div className="flex items-start gap-3">
               <span className={`flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-full text-xs font-black ${
-                r.type !== 'WRITTEN' ? (r.isCorrect ? 'bg-green-500 text-white' : 'bg-red-500 text-white') : 'bg-amber-500 text-white'
+                !HAND_MARKED(r.type) ? (r.isCorrect ? 'bg-green-500 text-white' : 'bg-red-500 text-white') : 'bg-amber-500 text-white'
               }`}>
-                {r.type !== 'WRITTEN' ? (r.isCorrect ? '✓' : '✗') : '?'}
+                {!HAND_MARKED(r.type) ? (r.isCorrect ? '✓' : '✗') : '?'}
               </span>
               <p className="text-sm font-semibold text-white">{r.questionText}</p>
             </div>
@@ -1183,6 +1206,17 @@ function QuizContent({
               <div className="pl-9 space-y-1 text-xs">
                 <p className={r.isCorrect ? 'text-green-300' : 'text-red-300'}>Your answer: {r.yourAnswer || '(no answer)'}</p>
                 {!r.isCorrect && r.correctAnswer && <p className="text-green-300">Accepted answer: {r.correctAnswer}</p>}
+              </div>
+            )}
+            {r.type === 'STRUCTURED' && r.parts && (
+              <div className="pl-9 space-y-2">
+                {r.parts.map((p, pi) => (
+                  <div key={pi}>
+                    <p className="text-xs text-white/70"><b className="mr-1 text-white">{p.label}</b>{p.text} <span className="text-[var(--pl-sub)]">[{p.marks}]</span></p>
+                    <p className="mt-1 text-sm text-white/70 bg-[var(--pl-input)] border border-[var(--pl-divider)] rounded-lg p-3 leading-relaxed">{p.answer || '(no answer)'}</p>
+                  </div>
+                ))}
+                <p className="text-xs text-amber-400/80">Structured answers are marked part by part by your teacher.</p>
               </div>
             )}
             {r.type === 'WRITTEN' && (

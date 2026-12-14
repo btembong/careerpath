@@ -10,11 +10,13 @@ import { SkeletonTopbar } from '@/components/ui/Skeleton';
 import api from '@/lib/api';
 
 interface Option { id: string; text: string; }
-type QType = 'MCQ' | 'SHORT_ANSWER' | 'WRITTEN';
+type QType = 'MCQ' | 'SHORT_ANSWER' | 'WRITTEN' | 'STRUCTURED';
+/** A structured question's part: its own question, marks and marking scheme */
+interface Part { label: string; text: string; marks: number; markScheme: string }
 interface Question {
   id: string; questionText: string; type: QType | string;
   options: Option[] | null; correctAnswer: string; explanation: string | null;
-  sortOrder: number; videoAtSec?: number | null; points?: number; imageUrl?: string | null; wpQuestionId?: number | null;
+  sortOrder: number; videoAtSec?: number | null; points?: number; imageUrl?: string | null; wpQuestionId?: number | null; parts?: Part[] | null;
 }
 interface QuizConfig {
   passMark: number | null; timeLimitSecs: number | null;
@@ -23,11 +25,13 @@ interface QuizConfig {
   type: string;
 }
 /** What the save sends to the API, for a new question or an edited one */
-interface QuestionBody { questionText: string; type: QType; options: Option[] | null; correctAnswer: string; explanation: string | null; points: number; videoAtSec?: number | null }
+interface QuestionBody { questionText: string; type: QType; options: Option[] | null; correctAnswer: string; explanation: string | null; points: number; videoAtSec?: number | null; parts?: Part[] }
 
 const LETTERS = 'abcdefgh';
-const TYPE_LABEL: Record<string, string> = { MCQ: 'Multiple choice', SHORT_ANSWER: 'Short answer', WRITTEN: 'Written' };
-const EDITABLE = new Set<string>(['MCQ', 'SHORT_ANSWER', 'WRITTEN']);
+const TYPE_LABEL: Record<string, string> = { MCQ: 'Multiple choice', SHORT_ANSWER: 'Short answer', WRITTEN: 'Written', STRUCTURED: 'Structured' };
+const EDITABLE = new Set<string>(['MCQ', 'SHORT_ANSWER', 'WRITTEN', 'STRUCTURED']);
+const HAND_MARKED = new Set<string>(['WRITTEN', 'STRUCTURED']);
+const partLabel = (i: number) => `(${String.fromCharCode(97 + i)})`;
 
 function fmtAt(s: number) { return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; }
 /** "2:15" or "135" → seconds; '' → null; anything else → NaN */
@@ -145,7 +149,7 @@ export default function QuizBuilderPage() {
 
   const isPractice = config.type !== 'QUIZ';
   const autoCount = questions.filter(q => q.type === 'MCQ' || q.type === 'SHORT_ANSWER').length;
-  const writtenCount = questions.filter(q => q.type === 'WRITTEN').length;
+  const writtenCount = questions.filter(q => HAND_MARKED.has(q.type)).length;
   const imported = questions.some(q => q.wpQuestionId != null);
 
   return (
@@ -244,7 +248,7 @@ export default function QuizBuilderPage() {
                     <div className="flex items-start justify-between gap-2">
                       <p className="whitespace-pre-line text-sm font-semibold text-navy">{q.questionText}</p>
                       <div className="flex items-center gap-1.5 flex-shrink-0">
-                        <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${q.type === 'WRITTEN' ? 'bg-amber-100 text-amber-700' : 'bg-azure/10 text-azure'}`}>
+                        <span className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${HAND_MARKED.has(q.type) ? 'bg-amber-100 text-amber-700' : 'bg-azure/10 text-azure'}`}>
                           {TYPE_LABEL[q.type] ?? q.type}
                         </span>
                         {(q.points ?? 1) > 1 && <span className="text-[10px] font-semibold text-royal/50">{q.points} marks</span>}
@@ -274,6 +278,16 @@ export default function QuizBuilderPage() {
                     )}
                     {q.type === 'SHORT_ANSWER' && q.correctAnswer && (
                       <p className="text-xs text-emerald-600 font-semibold">Expected answer: {q.correctAnswer}</p>
+                    )}
+                    {q.type === 'STRUCTURED' && q.parts && (
+                      <div className="space-y-1.5">
+                        {q.parts.map((p, i) => (
+                          <div key={i} className="rounded-lg border border-cloud px-3 py-2 text-xs">
+                            <p className="text-navy"><b className="mr-1">{p.label}</b>{p.text} <span className="text-royal/50">[{p.marks} mark{p.marks === 1 ? '' : 's'}]</span></p>
+                            <p className="mt-1 text-royal/60"><b>Marking scheme:</b> {p.markScheme}</p>
+                          </div>
+                        ))}
+                      </div>
                     )}
                     {q.type === 'WRITTEN' && q.correctAnswer && (
                       <p className="text-xs text-royal/60">Model answer for the teacher: {q.correctAnswer}</p>
@@ -353,6 +367,8 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
   const [explanation, setExplanation] = useState(initial?.explanation ?? '');
   const [points, setPoints] = useState(String(initial?.points ?? 1));
   const [at, setAt] = useState(initial?.videoAtSec != null ? fmtAt(initial.videoAtSec) : '');
+  const [parts, setParts] = useState<Part[]>(initial?.type === 'STRUCTURED' && initial.parts?.length ? initial.parts.map(p => ({ ...p })) : [{ label: '(a)', text: '', marks: 2, markScheme: '' }, { label: '(b)', text: '', marks: 2, markScheme: '' }]);
+  const putPart = (i: number, patch: Partial<Part>) => setParts(cur => cur.map((p, n) => (n === i ? { ...p, ...patch } : p)));
   const [saving, setSaving] = useState(false);
 
   // Letters stay a, b, c… in order, so removing one re-letters the rest and keeps the right answer on its choice
@@ -374,15 +390,21 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
       if (!filled.some(o => o.id === correct)) { notify.error('Mark the right answer (it can’t be an empty one)'); return; }
     }
     if (type === 'SHORT_ANSWER' && !answer.trim()) { notify.error('Write the expected answer'); return; }
-    const marks = Math.round(Number(points));
-    if (!Number.isFinite(marks) || marks < 1 || marks > 100) { notify.error('Marks must be 1 to 100'); return; }
+    if (type === 'STRUCTURED') {
+      const bad = parts.findIndex(p => !p.text.trim() || !p.markScheme.trim() || !(p.marks >= 1));
+      if (bad >= 0) { notify.error(`Part ${parts[bad].label} needs its question, marks and marking scheme`); return; }
+    }
+    // A structured question's marks are its parts' marks
+    const marks = type === 'STRUCTURED' ? parts.reduce((n, p) => n + p.marks, 0) : Math.round(Number(points));
+    if (!Number.isFinite(marks) || marks < 1 || (type !== 'STRUCTURED' && marks > 100)) { notify.error('Marks must be 1 to 100'); return; }
     setSaving(true);
     try {
       await onSave({
         questionText: text.trim(),
         type,
         options: type === 'MCQ' ? filled.map(o => ({ id: o.id, text: o.text.trim() })) : null,
-        correctAnswer: type === 'MCQ' ? correct : answer.trim(),
+        correctAnswer: type === 'MCQ' ? correct : type === 'STRUCTURED' ? '' : answer.trim(),
+        ...(type === 'STRUCTURED' && { parts: parts.map((p, i) => ({ label: p.label.trim() || partLabel(i), text: p.text.trim(), marks: p.marks, markScheme: p.markScheme.trim() })) }),
         explanation: explanation.trim() || null,
         points: marks,
         ...(lessonType === 'VIDEO' && { videoAtSec }),
@@ -395,7 +417,7 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
     <form onSubmit={submit} className="space-y-4">
       {!isPractice && (
         <div className="flex gap-2">
-          {(['MCQ', 'SHORT_ANSWER', 'WRITTEN'] as const).map(t => (
+          {(['MCQ', 'SHORT_ANSWER', 'WRITTEN', 'STRUCTURED'] as const).map(t => (
             <button key={t} type="button" onClick={() => setType(t)}
               className={`flex-1 rounded-xl border py-2 text-xs font-semibold transition ${type === t ? 'border-azure bg-azure/10 text-azure' : 'border-cloud text-navy/60 hover:bg-cloud'}`}>
               {TYPE_LABEL[t]}
@@ -405,7 +427,7 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
       )}
 
       <div>
-        <label className={small}>Question *</label>
+        <label className={small}>{type === 'STRUCTURED' ? 'Main question (the passage, data or situation the parts refer to) *' : 'Question *'}</label>
         <textarea value={text} onChange={e => setText(e.target.value)} required rows={3} placeholder="Enter the question text…" className={`${field} resize-y`} />
         {initial?.imageUrl && <img src={initial.imageUrl} alt="" className="mt-2 max-h-32 rounded-lg border border-cloud" />}
       </div>
@@ -453,15 +475,41 @@ function QuestionForm({ initial, isPractice, lessonType, saveLabel, onSave, onCa
         </div>
       )}
 
+      {type === 'STRUCTURED' && (
+        <div className="space-y-2.5">
+          <label className={small}>Parts * <span className="normal-case tracking-normal text-royal/40">· the question is worth {parts.reduce((n, p) => n + (p.marks || 0), 0)} marks</span></label>
+          {parts.map((p, i) => (
+            <div key={i} className="space-y-2 rounded-xl border border-cloud p-3">
+              <div className="flex items-center gap-2">
+                <input value={p.label} onChange={e => putPart(i, { label: e.target.value })} aria-label="Part label" className={`${field} !w-16 flex-none py-1.5 text-center font-bold`} />
+                <input value={p.text} onChange={e => putPart(i, { text: e.target.value })} placeholder="The question for this part" className={`${field} min-w-0 flex-1 py-1.5`} />
+                <input type="number" min={1} max={50} value={p.marks} onChange={e => putPart(i, { marks: Math.max(1, Math.round(Number(e.target.value) || 1)) })} aria-label="Marks for this part" className={`${field} !w-20 flex-none py-1.5`} />
+                <span className="text-[10px] text-royal/40 flex-shrink-0">marks</span>
+                {parts.length > 1 && (
+                  <button type="button" onClick={() => setParts(cur => cur.filter((_, n) => n !== i).map((x, n) => ({ ...x, label: /^\([a-z]\)$/.test(x.label) ? partLabel(n) : x.label })))} aria-label={`Remove part ${p.label}`} className="rounded-lg p-1 text-royal/30 hover:text-red-500">
+                    <Icon name="close" size={12} />
+                  </button>
+                )}
+              </div>
+              <textarea value={p.markScheme} onChange={e => putPart(i, { markScheme: e.target.value })} rows={2} placeholder="Marking scheme: what earns each mark (only you and reviewers see this)" className={`${field} resize-y text-xs`} />
+            </div>
+          ))}
+          {parts.length < 10 && <button type="button" onClick={() => setParts(cur => [...cur, { label: partLabel(cur.length), text: '', marks: 2, markScheme: '' }])} className="text-xs font-bold text-azure">+ Add a part</button>}
+          <p className="text-[10px] text-royal/40">Students answer each part. You mark each part in Grading, using your marking scheme.</p>
+        </div>
+      )}
+
       <div className="grid gap-3 sm:grid-cols-[1fr_120px]">
         <div>
           <label className={small}>Explanation (shown after submission)</label>
           <input value={explanation} onChange={e => setExplanation(e.target.value)} placeholder="Why this is the right answer…" className={field} />
         </div>
-        <div>
-          <label className={small}>Marks</label>
-          <input type="number" min={1} max={100} value={points} onChange={e => setPoints(e.target.value)} className={field} />
-        </div>
+        {type !== 'STRUCTURED' && (
+          <div>
+            <label className={small}>Marks</label>
+            <input type="number" min={1} max={100} value={points} onChange={e => setPoints(e.target.value)} className={field} />
+          </div>
+        )}
       </div>
 
       {lessonType === 'VIDEO' && (

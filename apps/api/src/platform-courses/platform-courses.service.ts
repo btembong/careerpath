@@ -2,6 +2,7 @@ import {
   Injectable, NotFoundException, ForbiddenException, BadRequestException, Logger,
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { cleanParts, isHandMarked, partAnswers, partsForStudents } from './question-parts';
 import { canReview } from '../auth/reviewers';
 import { Prisma, UserProfile, CourseStatus, CourseSource, UserRole } from '@prisma/client';
 import { WordPressService } from '../wordpress/wordpress.service';
@@ -728,14 +729,15 @@ export class PlatformCoursesService {
       orderBy: { sortOrder: 'asc' },
     });
     if (role !== UserRole.STUDENT) return questions;
-    return questions.map(({ correctAnswer, explanation, videoAtSec, ...q }) => q);
+    // Students never see answers, explanations or a structured question's marking schemes before submitting
+    return questions.map(({ correctAnswer, explanation, videoAtSec, parts, ...q }) => ({ ...q, parts: q.type === 'STRUCTURED' ? partsForStudents(parts) : null }));
   }
 
   /** Validates a question body; practice questions (non-quiz lessons) must be auto-markable MCQs. */
   private questionData(dto: any, lessonType: string, partial: boolean): Prisma.QuestionBankUncheckedUpdateInput {
     const data: Prisma.QuestionBankUncheckedUpdateInput = {};
     if (!partial || dto.type !== undefined) {
-      if (!['MCQ', 'SHORT_ANSWER', 'WRITTEN'].includes(dto.type)) throw new BadRequestException('type must be MCQ, SHORT_ANSWER or WRITTEN');
+      if (!['MCQ', 'SHORT_ANSWER', 'WRITTEN', 'STRUCTURED'].includes(dto.type)) throw new BadRequestException('type must be MCQ, SHORT_ANSWER, WRITTEN or STRUCTURED');
       if (lessonType !== 'QUIZ' && dto.type !== 'MCQ') throw new BadRequestException('Practice questions must be multiple choice so they can be marked instantly');
       data.type = dto.type;
     }
@@ -762,6 +764,16 @@ export class PlatformCoursesService {
     if (dto.tags !== undefined) {
       if (!Array.isArray(dto.tags)) throw new BadRequestException('tags must be a list');
       data.tags = dto.tags.map((t: unknown) => String(t).slice(0, 40)).slice(0, 10);
+    }
+    // Structured: the parts carry the marks, so the question's points are their total; nothing is auto-marked
+    if (dto.type === 'STRUCTURED') {
+      const parts = cleanParts(dto.parts);
+      data.parts = parts as unknown as Prisma.InputJsonValue;
+      data.points = parts.reduce((n, p) => n + p.marks, 0);
+      data.options = Prisma.DbNull;
+      data.correctAnswer = '';
+    } else if (dto.type !== undefined) {
+      data.parts = Prisma.DbNull;
     }
     if (dto.videoAtSec !== undefined) {
       const v = dto.videoAtSec === null || dto.videoAtSec === '' ? null : Math.floor(Number(dto.videoAtSec));
@@ -879,7 +891,7 @@ export class PlatformCoursesService {
     });
     if (questions.length === 0) throw new BadRequestException('This quiz has no questions yet');
 
-    // Multiple choice and short answers are marked here; written answers wait for the teacher
+    // Multiple choice and short answers are marked here; written and structured answers wait for the teacher
     const isRight = (q: (typeof questions)[number]) => {
       const given = answersJson[q.id];
       if (given == null || given === '') return false;
@@ -889,11 +901,11 @@ export class PlatformCoursesService {
       }
       return given === q.correctAnswer;
     };
-    const autoQuestions = questions.filter(q => q.type !== 'WRITTEN');
+    const autoQuestions = questions.filter(q => !isHandMarked(q.type));
     const autoScore = autoQuestions.reduce((n, q) => n + (isRight(q) ? q.points : 0), 0);
     const autoMax = autoQuestions.reduce((n, q) => n + q.points, 0);
     const maxScore = questions.reduce((n, q) => n + q.points, 0);
-    const hasWritten = questions.some(q => q.type === 'WRITTEN');
+    const hasWritten = questions.some(q => isHandMarked(q.type));
     const percentage = autoMax > 0 ? Math.round((autoScore / autoMax) * 100) : 100;
     const passed = !hasWritten && (lesson.passMark == null || percentage >= lesson.passMark);
 
@@ -922,8 +934,10 @@ export class PlatformCoursesService {
       type: q.type,
       options: q.options,
       yourAnswer: answersJson[q.id] ?? null,
-      correctAnswer: q.type === 'WRITTEN' ? null : q.correctAnswer.split('|')[0],
-      isCorrect: q.type === 'WRITTEN' ? null : isRight(q),
+      // A structured answer: each part with what the student wrote (no marking scheme)
+      parts: q.type === 'STRUCTURED' ? partsForStudents(q.parts).map((p, i) => ({ ...p, answer: partAnswers(answersJson[q.id])[i] ?? '' })) : null,
+      correctAnswer: isHandMarked(q.type) ? null : q.correctAnswer.split('|')[0],
+      isCorrect: isHandMarked(q.type) ? null : isRight(q),
       points: q.points,
       explanation: q.explanation ?? null,
     }));

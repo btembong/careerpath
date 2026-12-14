@@ -18,7 +18,9 @@ interface Level { points: number; label: string }
 interface Rubric { id: string; total: number; criteria: { id: string; title: string; weight: number; descriptors: Level[] }[] }
 interface QuizDetail {
   id: string; feedback: string | null; autoScore: number; title: string; course: string; passMark: number; totalPoints: number;
-  questions: { id: string; type: string; questionText: string; points: number; answer: string | null; correctAnswer: string | null; isCorrect: boolean | null }[];
+  questions: { id: string; type: string; questionText: string; points: number; answer: string | null; correctAnswer: string | null; isCorrect: boolean | null;
+    /** Structured: each part with its marks, marking scheme and the student's answer */
+    parts?: { label: string; text: string; marks: number; markScheme: string; answer: string }[] | null }[];
 }
 
 function when(iso: string) {
@@ -208,21 +210,30 @@ function AssignmentGrader({ item, pos, onSkip, onDone }: { item: Extract<Item, {
 function QuizGrader({ item, pos, onSkip, onDone }: { item: Extract<Item, { kind: 'quiz' }>; pos: string; onSkip: () => void; onDone: () => Promise<void> }) {
   const [d, setD] = useState<QuizDetail | null>(null);
   const [marks, setMarks] = useState<Record<string, number>>({});
+  // Structured questions: a mark per part; the question's mark is their total once every part is marked
+  const [partMarks, setPartMarks] = useState<Record<string, (number | undefined)[]>>({});
   const [feedback, setFeedback] = useState('');
   const [saving, setSaving] = useState(false);
   useEffect(() => { api.get(`/grading/quiz/${item.id}`).then(r => setD(r.data)).catch(() => notify.error('Could not load this quiz')); }, [item.id]);
 
-  const written = d?.questions.filter(x => x.type === 'WRITTEN') ?? [];
-  const auto = d?.questions.filter(x => x.type !== 'WRITTEN') ?? [];
-  const allMarked = written.every(w => marks[w.id] != null);
-  const total = (d?.autoScore ?? 0) + written.reduce((n, w) => n + (marks[w.id] ?? 0), 0);
+  const handMarked = (t: string) => t === 'WRITTEN' || t === 'STRUCTURED';
+  const written = d?.questions.filter(x => handMarked(x.type)) ?? [];
+  const auto = d?.questions.filter(x => !handMarked(x.type)) ?? [];
+  const markOf = (w: (typeof written)[number]): number | undefined => {
+    if (w.type !== 'STRUCTURED' || !w.parts) return marks[w.id];
+    const got = partMarks[w.id] ?? [];
+    return w.parts.every((_, i) => got[i] != null) ? w.parts.reduce((n, _, i) => n + (got[i] ?? 0), 0) : undefined;
+  };
+  const allMarked = written.every(w => markOf(w) != null);
+  const total = (d?.autoScore ?? 0) + written.reduce((n, w) => n + (markOf(w) ?? 0), 0);
   const pct = d?.totalPoints ? Math.round((total / d.totalPoints) * 100) : 0;
 
   async function save() {
-    if (!allMarked) { notify.error('Give marks for every written answer'); return; }
+    if (!allMarked) { notify.error('Give marks for every written answer and every part'); return; }
     setSaving(true);
     try {
-      const r = await api.post(`/grading/quiz/${item.id}`, { marks, feedback });
+      const all = Object.fromEntries(written.map(w => [w.id, markOf(w) ?? 0]));
+      const r = await api.post(`/grading/quiz/${item.id}`, { marks: all, feedback });
       notify.success(`Saved ${r.data.finalScore}/${r.data.maxScore}${r.data.passed ? ' · passed' : ''}`, { description: `${item.student.name.split(' ')[0]} has been told` });
       await onDone();
     } catch (e: any) { notify.error(e?.response?.data?.message ?? 'Could not save'); } finally { setSaving(false); }
@@ -235,8 +246,22 @@ function QuizGrader({ item, pos, onSkip, onDone }: { item: Extract<Item, { kind:
         <>
           {written.map((w, i) => (
             <section key={w.id} className="flex flex-col gap-2 rounded-lg border border-line bg-white p-4">
-              <p className="text-xs font-semibold uppercase tracking-[0.06em] text-muted">Written answer {i + 1} of {written.length} · {w.points} mark{w.points === 1 ? '' : 's'}</p>
-              <p className="text-[14px] font-semibold text-navy">{w.questionText}</p>
+              <p className="text-xs font-semibold uppercase tracking-[0.06em] text-muted">{w.type === 'STRUCTURED' ? 'Structured question' : 'Written answer'} {i + 1} of {written.length} · {w.points} mark{w.points === 1 ? '' : 's'}{w.type === 'STRUCTURED' && markOf(w) != null ? ` · given ${markOf(w)}` : ''}</p>
+              <p className="whitespace-pre-wrap text-[14px] font-semibold text-navy">{w.questionText}</p>
+              {w.type === 'STRUCTURED' && w.parts ? w.parts.map((p, pi) => (
+                <div key={pi} className="flex flex-col gap-1.5 border-t border-line pt-2.5">
+                  <p className="text-[13.5px] text-navy"><b className="mr-1">{p.label}</b>{p.text} <span className="text-muted">[{p.marks}]</span></p>
+                  <p className="whitespace-pre-wrap rounded-md bg-subtle px-3 py-2 text-[13.5px] text-ink2">{p.answer || <em className="text-muted">No answer</em>}</p>
+                  <p className="text-xs text-muted"><b>Marking scheme:</b> {p.markScheme}</p>
+                  <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
+                    <span className="mr-1 text-navy">Marks</span>
+                    {Array.from({ length: p.marks + 1 }, (_, n) => (
+                      <button key={n} onClick={() => setPartMarks(cur => { const row = [...(cur[w.id] ?? [])]; row[pi] = n; return { ...cur, [w.id]: row }; })}
+                        className={clsx('min-w-[30px] rounded-[5px] px-2 py-1 text-xs font-semibold', partMarks[w.id]?.[pi] === n ? 'border border-azure bg-accent-soft text-navy' : 'border border-line text-muted hover:text-navy')}>{n}</button>
+                    ))}
+                  </div>
+                </div>
+              )) : <>
               <p className="whitespace-pre-wrap rounded-md bg-subtle px-3 py-2.5 text-[13.5px] text-ink2">{w.answer || <em className="text-muted">No answer</em>}</p>
               {w.correctAnswer && <p className="text-xs text-muted">Model answer: {w.correctAnswer}</p>}
               <div className="flex flex-wrap items-center gap-1.5 text-[13px]">
@@ -246,6 +271,7 @@ function QuizGrader({ item, pos, onSkip, onDone }: { item: Extract<Item, { kind:
                     className={clsx('min-w-[30px] rounded-[5px] px-2 py-1 text-xs font-semibold', marks[w.id] === n ? 'border border-azure bg-accent-soft text-navy' : 'border border-line text-muted hover:text-navy')}>{n}</button>
                 ))}
               </div>
+              </>}
             </section>
           ))}
           {auto.length > 0 && (

@@ -2,6 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, NotFoundException 
 import { UserProfile } from '@prisma/client';
 import { UserRole } from '@cpa/shared';
 import { PrismaService } from '../prisma/prisma.service';
+import { isHandMarked, partAnswers, partsOf } from '../platform-courses/question-parts';
 import { PlatformCoursesService } from '../platform-courses/platform-courses.service';
 import { GamificationService } from '../gamification/gamification.service';
 import { NotificationsService } from '../notifications/notifications.service';
@@ -57,7 +58,7 @@ export class GradingService {
     const [lessons, courses, writtenCounts] = await Promise.all([
       this.prisma.lesson.findMany({ where: { id: { in: lessonIds } }, select: { id: true, title: true } }),
       this.prisma.platformCourse.findMany({ where: { id: { in: [...new Set(attempts.map(a => a.courseId))] } }, select: { id: true, title: true } }),
-      this.prisma.questionBank.groupBy({ by: ['lessonId'], where: { lessonId: { in: lessonIds }, type: 'WRITTEN' }, _count: { _all: true } }),
+      this.prisma.questionBank.groupBy({ by: ['lessonId'], where: { lessonId: { in: lessonIds }, type: { in: ['WRITTEN', 'STRUCTURED'] } }, _count: { _all: true } }),
     ]);
     const lessonTitle = new Map(lessons.map(l => [l.id, l.title]));
     const courseTitle = new Map(courses.map(c => [c.id, c.title]));
@@ -124,13 +125,15 @@ export class GradingService {
       totalPoints: questions.reduce((n, q) => n + q.points, 0),
       questions: questions.map(q => {
         const given = answers[q.id];
-        const auto = q.type !== 'WRITTEN';
+        const auto = !isHandMarked(q.type);
         return {
           id: q.id, type: q.type, questionText: q.questionText, points: q.points,
           answer: q.type === 'MCQ' ? optionText(q, given) : (given ?? null),
           correctAnswer: q.type === 'MCQ' ? optionText(q, q.correctAnswer) : (q.correctAnswer || null),
           isCorrect: auto ? this.autoCorrect(q.type, given, q.correctAnswer) : null,
           explanation: q.explanation,
+          // Structured: each part with its marks, marking scheme and what the student wrote
+          parts: q.type === 'STRUCTURED' ? partsOf(q.parts).map((p, i) => ({ ...p, answer: partAnswers(given)[i] ?? '' })) : null,
         };
       }),
     };
@@ -149,7 +152,7 @@ export class GradingService {
   /** Mark each written answer; the attempt's score, pass and lesson completion follow. */
   async gradeQuizAttempt(teacher: UserProfile, attemptId: string, dto: { marks: Record<string, number>; feedback?: string }) {
     const { attempt, questions } = await this.attemptFor(teacher, attemptId);
-    const written = questions.filter(q => q.type === 'WRITTEN');
+    const written = questions.filter(q => isHandMarked(q.type));
     let manual = 0;
     for (const q of written) {
       const m = Number(dto.marks?.[q.id]);
