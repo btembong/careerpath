@@ -50,7 +50,7 @@ export function MyEvents() {
           <EventHero
             eyebrow={next.status === 'LIVE' ? 'Live now' : `Starts ${startsIn(next.startsAt, now) ?? 'now'}`}
             lead={next.title} accent={next.status === 'LIVE' ? 'Join now.' : `${eventDay(next.startsAt)}, ${eventTime(next.startsAt)}.`}
-            sub="You’re registered. We’ll remind you the day before and just before. Join opens 15 minutes early."
+            sub="You’re registered. We’ll remind you an hour before. Join opens 15 minutes early."
             primary={canJoin(next) ? { label: next.status === 'LIVE' ? 'Join now' : 'Join', href: `/events/${next.slug}/live` } : { label: `Join opens ${eventTime(joinOpens(next).toISOString())}`, disabled: true }}
             secondary={{ label: 'Add to calendar', href: calendarLink(next), external: true }}
             cards={[{ icon: '?', title: 'Ask ahead', body: 'Send a question from the event page' }, { icon: '✉', title: 'Reminders on', body: 'By email and on your phone' }]}

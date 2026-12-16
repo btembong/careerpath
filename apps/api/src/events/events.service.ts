@@ -41,7 +41,7 @@ const when = (d: Date) =>d.toLocaleString('en-GB', { weekday: 'long', day: 'nume
 /**
  * Live events: webinars and open classes anyone can register for, not tied to a cohort.
  * The room is a Daily broadcast room (only hosts and co-hosts send video), with our own Q&A and polls
- * beside it. Reminders go the day before and just before; a recording comes back through Daily's webhook.
+ * beside it. One reminder goes an hour before; a recording comes back through Daily's webhook.
  */
 @Injectable()
 export class EventsService {
@@ -161,8 +161,8 @@ export class EventsService {
       this.notifications.notify(user.id, { type: 'live', title: 'You’re registered', body: `${e.title}: ${when(e.startsAt)}.${done.overflow ? ' You’ll watch the live stream.' : ''}`, href: `/events/${e.slug}` }, {
         subject: `You’re registered: ${e.title}`, badge: 'Live event', title: 'You’re registered.',
         text: done.overflow
-          ? `The room for “${e.title}” is full, so you’ll watch the live stream on the event page. You can still ask questions and vote in polls.\n\nWe’ll remind you the day before and just before it starts. If a place in the room frees up, it’s yours and we’ll tell you.`
-          : `You have a place at “${e.title}”.\n\nWe’ll remind you the day before and just before it starts. The room opens 15 minutes early.`,
+          ? `The room for “${e.title}” is full, so you’ll watch the live stream on the event page. You can still ask questions and vote in polls.\n\nWe’ll remind you an hour before it starts. If a place in the room frees up, it’s yours and we’ll tell you.`
+          : `You have a place at “${e.title}”.\n\nWe’ll remind you an hour before it starts. The room opens 15 minutes early.`,
         details: [['When', when(e.startsAt)], ['Length', `${e.durationMins} minutes`]], cta: 'See the event', kind: 'live',
       });
     }
@@ -592,26 +592,25 @@ export class EventsService {
 
   // ── Jobs ───────────────────────────────────────────────────
 
-  /** Every 5 minutes: the day-before and just-before reminders, each sent once */
+  /**
+   * Every 5 minutes: the one reminder, an hour before the start, sent once (email, in-app and push). An event
+   * published or registered for later than that still gets it, up to 5 minutes after the start.
+   */
   @Cron('*/5 * * * *')
   async remind() {
     const now = Date.now();
-    const day = await this.prisma.liveEvent.findMany({ where: { status: 'PUBLISHED', remindedDayAt: null, startsAt: { gt: new Date(now + 20 * 3600_000), lte: new Date(now + 26 * 3600_000) } }, include: { registrations: { select: { userId: true } } } });
-    for (const e of day) {
-      await this.prisma.liveEvent.update({ where: { id: e.id }, data: { remindedDayAt: new Date() } });
-      this.notifications.notify(e.registrations.map(r => r.userId), { type: 'live', title: 'Tomorrow', body: `${e.title}: ${when(e.startsAt)}.`, href: `/events/${e.slug}` }, {
-        subject: `Tomorrow: ${e.title}`, badge: 'Live event', title: 'See you tomorrow.', text: `“${e.title}” is tomorrow. The room opens 15 minutes early; join from the event page.`, details: [['When', when(e.startsAt)]], cta: 'Open the event', kind: 'live',
-      });
-    }
-    const soon = await this.prisma.liveEvent.findMany({ where: { status: { in: ['PUBLISHED', 'LIVE'] }, remindedSoonAt: null, startsAt: { gt: new Date(now - 5 * MIN), lte: new Date(now + 15 * MIN) } }, include: { registrations: { select: { userId: true } }, speakers: { where: { cohost: true, userId: { not: null } }, select: { userId: true } } } });
+    const soon = await this.prisma.liveEvent.findMany({ where: { status: { in: ['PUBLISHED', 'LIVE'] }, remindedSoonAt: null, startsAt: { gt: new Date(now - 5 * MIN), lte: new Date(now + 60 * MIN) } }, include: { registrations: { select: { userId: true } }, speakers: { where: { cohost: true, userId: { not: null } }, select: { userId: true } } } });
     for (const e of soon) {
       await this.prisma.liveEvent.update({ where: { id: e.id }, data: { remindedSoonAt: new Date() } });
       const mins = Math.max(1, Math.round((e.startsAt.getTime() - now) / MIN));
-      this.notifications.notify(e.registrations.map(r => r.userId), { type: 'live', title: 'Starting soon', body: `${e.title} starts in ${mins} minutes.`, href: `/events/${e.slug}/live`, pushTag: `event-${e.id}` }, {
-        subject: `Starting soon: ${e.title}`, badge: 'Live event', title: `Starts in ${mins} minutes.`, text: `“${e.title}” is about to start. Join from the event page; it opens by itself when the host starts.`, cta: 'Join the event', kind: 'live',
+      const inWords = mins >= 45 ? 'in an hour' : `in ${mins} minutes`;
+      this.notifications.notify(e.registrations.map(r => r.userId), { type: 'live', title: `Starts ${inWords}`, body: `${e.title} starts ${inWords}.`, href: `/events/${e.slug}`, pushTag: `event-${e.id}` }, {
+        subject: `Starts ${inWords}: ${e.title}`, badge: 'Live event', title: `Starts ${inWords}.`,
+        text: `“${e.title}” starts ${inWords}. Join from the event page; the room opens 15 minutes before the start, and the page opens it by itself when the host starts.`,
+        details: [['When', when(e.startsAt)]], cta: 'Open the event', kind: 'live',
       });
-      // The people running it: a nudge to open the room
-      this.notifications.notify([...new Set([e.hostId, ...e.speakers.map(s => s.userId!)])], { type: 'live', title: 'Your event starts soon', body: `Open the room and start “${e.title}”.`, href: `/events/${e.slug}/live` });
+      // The people running it: a nudge to open the room (they can from 30 minutes before)
+      this.notifications.notify([...new Set([e.hostId, ...e.speakers.map(s => s.userId!)])], { type: 'live', title: `Your event starts ${inWords}`, body: `Open the room from 30 minutes before and start “${e.title}”.`, href: `/events/${e.slug}/live` });
     }
   }
 
