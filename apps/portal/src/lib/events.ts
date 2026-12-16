@@ -4,6 +4,10 @@ export interface EventView {
   id: string; slug: string; title: string; summary: string | null; outcomes: string[];
   /** About this event: cleaned rich text from the admin form */
   description: string | null;
+  /** The running order, when the admin has filled it in */
+  agenda?: { time: string; text: string }[];
+  /** Where registered people come from (top 3), once at least 5 have registered */
+  countries?: string[];
   programme: string | null; subject: string | null;
   startsAt: string; endsAt: string; durationMins: number;
   capacity: number | null; registered: number; placesLeft: number | null;

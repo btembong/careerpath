@@ -15,7 +15,15 @@ async function load(slug: string): Promise<EventView | null> {
 
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }): Promise<Metadata> {
   const e = await load((await params).slug);
-  return e ? { title: e.title, description: e.summary ?? `A live event with ${e.speakers[0]?.name ?? 'CareerPath Africa'}.` } : { title: 'Event' };
+  if (!e) return { title: 'Event' };
+  // What WhatsApp, Facebook and others show when the link is shared
+  const when = new Date(e.startsAt).toLocaleString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit', timeZone: 'Africa/Douala' });
+  const description = `${when} WAT · free, online. ${e.summary ?? `A live event with ${e.speakers[0]?.name ?? 'CareerPath Africa'}.`}`;
+  return {
+    title: e.title, description,
+    openGraph: { title: e.title, description, type: 'website', url: `/events/${e.slug}`, siteName: 'CareerPath Africa' },
+    twitter: { card: 'summary', title: e.title, description },
+  };
 }
 
 export default async function EventRoute({ params }: { params: Promise<{ slug: string }> }) {

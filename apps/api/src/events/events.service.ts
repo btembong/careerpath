@@ -19,7 +19,7 @@ type Role = 'host' | 'cohost' | 'attendee' | 'none';
 type EventWithPeople = Prisma.LiveEventGetPayload<{ include: { speakers: true } }>;
 
 export interface EventInput {
-  title?: string; summary?: string | null; outcomes?: string | null; description?: string | null;
+  title?: string; summary?: string | null; outcomes?: string | null; description?: string | null; agenda?: string | null;
   programmeId?: string | null; subjectId?: string | null;
   startsAt?: string; durationMins?: number; capacity?: number | null; access?: string; streamUrl?: string | null;
   hostEmail?: string; hostTitle?: string | null;
@@ -72,17 +72,30 @@ export class EventsService {
 
   /** What a visitor sees about an event, signed in or not */
   private async publicView(e: EventWithPeople) {
-    const [registered, streaming, programme, subject, people] = await Promise.all([
+    const [registered, streaming, programme, subject, people, from] = await Promise.all([
       this.prisma.eventRegistration.count({ where: { eventId: e.id, overflow: false } }),
       this.prisma.eventRegistration.count({ where: { eventId: e.id, overflow: true } }),
       e.programmeId ? this.prisma.programme.findUnique({ where: { id: e.programmeId }, select: { name: true, shortName: true } }) : null,
       e.subjectId ? this.prisma.subject.findUnique({ where: { id: e.subjectId }, select: { name: true } }) : null,
       this.prisma.userProfile.findMany({ where: { id: { in: e.speakers.map(s => s.userId).filter((x): x is string => !!x) } }, select: { id: true, avatarUrl: true } }),
+      // Where people are coming from, for "registered from Cameroon, Kenya and Nigeria": countries only, never names
+      this.prisma.userProfile.groupBy({ by: ['countryId'], where: { eventRegistrations: { some: { eventId: e.id } }, countryId: { not: null } }, _count: true, orderBy: { _count: { countryId: 'desc' } }, take: 3 }),
     ]);
     const photo = new Map(people.map(p => [p.id, p.avatarUrl]));
+    const total = registered + streaming;
+    const countries = total >= 5 && from.length
+      ? (await this.prisma.country.findMany({ where: { id: { in: from.map(f => f.countryId!) } }, select: { id: true, name: true } }))
+        .sort((a, b) => from.findIndex(f => f.countryId === a.id) - from.findIndex(f => f.countryId === b.id)).map(c => c.name)
+      : [];
     return {
       id: e.id, slug: e.slug, title: e.title, summary: e.summary,
       outcomes: (e.outcomes ?? '').split('\n').map(l => l.trim()).filter(Boolean), description: e.description,
+      // "15:00 Welcome" → { time: '15:00', text: 'Welcome' }; a line without a time keeps an empty time
+      agenda: (e.agenda ?? '').split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+        const m = l.match(/^(\d{1,2}[:h.]\d{2})\s*[-–·:]?\s*(.+)$/);
+        return m ? { time: m[1].replace(/[h.]/, ':'), text: m[2] } : { time: '', text: l };
+      }),
+      countries,
       programme: programme ? programme.shortName ?? programme.name : null, subject: subject?.name ?? null,
       startsAt: e.startsAt, endsAt: endsAt(e), durationMins: e.durationMins,
       capacity: e.capacity, registered, placesLeft: e.capacity == null ? null : Math.max(0, e.capacity - registered),
@@ -446,7 +459,7 @@ export class EventsService {
     const email = new Map(people.map(p => [p.id, p.email]));
     const hostRow = e.speakers.find(s => s.userId === e.hostId);
     return {
-      id: e.id, slug: e.slug, title: e.title, summary: e.summary, outcomes: e.outcomes, description: e.description, programmeId: e.programmeId, subjectId: e.subjectId,
+      id: e.id, slug: e.slug, title: e.title, summary: e.summary, outcomes: e.outcomes, agenda: e.agenda, description: e.description, programmeId: e.programmeId, subjectId: e.subjectId,
       startsAt: e.startsAt, durationMins: e.durationMins, capacity: e.capacity, access: e.access, status: e.status, streamUrl: e.streamUrl,
       hostEmail: email.get(e.hostId) ?? '', hostTitle: hostRow?.title ?? null,
       speakers: e.speakers.filter(s => s.userId !== e.hostId).map(s => ({ name: s.name, title: s.title, email: s.userId ? email.get(s.userId) ?? null : null, cohost: s.cohost })),
@@ -507,7 +520,7 @@ export class EventsService {
     let slug = slugify(p.title);
     if (['mine', 'public', 'questions', 'polls'].includes(slug) || await this.prisma.liveEvent.findUnique({ where: { slug } })) slug = `${slug}-${randomUUID().slice(0, 4)}`;
     return this.prisma.$transaction(async tx => {
-      const e = await tx.liveEvent.create({ data: { ...p, slug, summary: dto.summary?.trim() || null, outcomes: dto.outcomes?.trim() || null, description: this.cleanDescription(dto.description), programmeId: dto.programmeId || null, subjectId: dto.subjectId || null, createdById: admin.id } });
+      const e = await tx.liveEvent.create({ data: { ...p, slug, summary: dto.summary?.trim() || null, outcomes: dto.outcomes?.trim() || null, agenda: dto.agenda?.trim().slice(0, 4000) || null, description: this.cleanDescription(dto.description), programmeId: dto.programmeId || null, subjectId: dto.subjectId || null, createdById: admin.id } });
       await this.saveSpeakers(tx, e.id, p.hostId, dto.hostTitle, dto.speakers);
       return { id: e.id, slug: e.slug };
     });
@@ -526,7 +539,7 @@ export class EventsService {
     if (!p.streamUrl && streaming) throw new BadRequestException(`${streaming} people are registered to watch the live stream. Keep the link, or give them places first.`);
     await this.prisma.$transaction(async tx => {
       await tx.liveEvent.update({ where: { id }, data: { ...p,
-        ...(dto.summary !== undefined && { summary: dto.summary?.trim() || null }), ...(dto.outcomes !== undefined && { outcomes: dto.outcomes?.trim() || null }), ...(dto.description !== undefined && { description: this.cleanDescription(dto.description) }),
+        ...(dto.summary !== undefined && { summary: dto.summary?.trim() || null }), ...(dto.outcomes !== undefined && { outcomes: dto.outcomes?.trim() || null }), ...(dto.agenda !== undefined && { agenda: dto.agenda?.trim().slice(0, 4000) || null }), ...(dto.description !== undefined && { description: this.cleanDescription(dto.description) }),
         ...(dto.programmeId !== undefined && { programmeId: dto.programmeId || null }), ...(dto.subjectId !== undefined && { subjectId: dto.subjectId || null }),
         // A new time means new reminders
         ...(+p.startsAt !== +current.startsAt && { remindedDayAt: null, remindedSoonAt: null }) } });

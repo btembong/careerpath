@@ -2115,6 +2115,8 @@ model LiveEvent {
   outcomes      String?
   /// About this event: rich text (cleaned HTML) shown on the event page
   description   String?
+  /// The running order: one line per item, starting with its time ("15:00 Welcome and the vision")
+  agenda        String?
   programmeId   String?
   subjectId     String?
   startsAt      DateTime

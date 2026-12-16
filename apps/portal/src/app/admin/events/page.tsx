@@ -11,10 +11,10 @@ import { RichTextEditor } from '@/components/ui/RichTextEditor';
 interface Row { id: string; slug: string; title: string; startsAt: string; durationMins: number; status: string; access: string; capacity: number | null; registered: number; streaming: number; hasStream: boolean; attended: number; questions: number; host: string; hasRecording: boolean }
 interface List { stats: { upcoming: number; registered: number; showUp: number | null; drafts: number }; maxPlaces: number; roomMax: number; events: Row[] }
 interface Speaker { name: string; title: string; email: string; cohost: boolean }
-interface Form { title: string; summary: string; outcomes: string; description: string; programmeId: string; subjectId: string; startsAt: string; durationMins: number; capacity: string; access: string; streamUrl: string; hostEmail: string; hostTitle: string; speakers: Speaker[] }
+interface Form { title: string; summary: string; outcomes: string; description: string; agenda: string; programmeId: string; subjectId: string; startsAt: string; durationMins: number; capacity: string; access: string; streamUrl: string; hostEmail: string; hostTitle: string; speakers: Speaker[] }
 interface Option { id: string; name: string }
 
-const EMPTY: Form = { title: '', summary: '', outcomes: '', description: '', programmeId: '', subjectId: '', startsAt: '', durationMins: 60, capacity: '', access: 'PUBLIC', streamUrl: '', hostEmail: '', hostTitle: '', speakers: [] };
+const EMPTY: Form = { title: '', summary: '', outcomes: '', description: '', agenda: '', programmeId: '', subjectId: '', startsAt: '', durationMins: 60, capacity: '', access: 'PUBLIC', streamUrl: '', hostEmail: '', hostTitle: '', speakers: [] };
 const STATUS: Record<string, string> = { DRAFT: 'Draft', PUBLISHED: 'Open', LIVE: 'Live now', ENDED: 'Ended', CANCELLED: 'Cancelled' };
 /** A Date as the value of a datetime-local input, in this computer's time */
 const localInput = (d: string) => { const x = new Date(d); return new Date(x.getTime() - x.getTimezoneOffset() * 60_000).toISOString().slice(0, 16); };
@@ -31,7 +31,7 @@ export default function AdminEventsPage() {
     if (!id) { setEditing({ id: null, form: EMPTY }); return; }
     const r = await api.get(`/admin/events/${id}`);
     const e = r.data;
-    setEditing({ id, form: { title: e.title, summary: e.summary ?? '', outcomes: e.outcomes ?? '', description: e.description ?? '', programmeId: e.programmeId ?? '', subjectId: e.subjectId ?? '', startsAt: localInput(e.startsAt), durationMins: e.durationMins, capacity: e.capacity == null ? '' : String(e.capacity), access: e.access, streamUrl: e.streamUrl ?? '', hostEmail: e.hostEmail, hostTitle: e.hostTitle ?? '', speakers: e.speakers.map((s: any) => ({ name: s.name, title: s.title ?? '', email: s.email ?? '', cohost: s.cohost })) } });
+    setEditing({ id, form: { title: e.title, summary: e.summary ?? '', outcomes: e.outcomes ?? '', description: e.description ?? '', agenda: e.agenda ?? '', programmeId: e.programmeId ?? '', subjectId: e.subjectId ?? '', startsAt: localInput(e.startsAt), durationMins: e.durationMins, capacity: e.capacity == null ? '' : String(e.capacity), access: e.access, streamUrl: e.streamUrl ?? '', hostEmail: e.hostEmail, hostTitle: e.hostTitle ?? '', speakers: e.speakers.map((s: any) => ({ name: s.name, title: s.title ?? '', email: s.email ?? '', cohost: s.cohost })) } });
   }
   async function action(id: string, what: 'publish' | 'cancel') {
     try { await api.post(`/admin/events/${id}/${what}`); notify.success(what === 'publish' ? 'Registration is open' : 'Event cancelled; everyone registered was told'); load(); }
@@ -128,7 +128,7 @@ function EventForm({ id, initial, maxPlaces, onClose, onSaved }: { id: string | 
   async function save() {
     setSaving(true);
     const body = {
-      title: f.title, summary: f.summary || null, outcomes: f.outcomes || null, description: f.description || null, programmeId: f.programmeId || null, subjectId: f.subjectId || null,
+      title: f.title, summary: f.summary || null, outcomes: f.outcomes || null, description: f.description || null, agenda: f.agenda || null, programmeId: f.programmeId || null, subjectId: f.subjectId || null,
       startsAt: f.startsAt ? new Date(f.startsAt).toISOString() : '', durationMins: Number(f.durationMins), capacity: f.capacity ? Number(f.capacity) : null,
       access: f.access, streamUrl: f.streamUrl.trim() || null, hostEmail: f.hostEmail, hostTitle: f.hostTitle || null,
       speakers: f.speakers.filter(s => s.name.trim()).map(s => ({ name: s.name, title: s.title || null, email: s.email || null, cohost: s.cohost })),
@@ -152,6 +152,7 @@ function EventForm({ id, initial, maxPlaces, onClose, onSaved }: { id: string | 
           <div className={label}>About this event <span className="font-normal text-muted">shown on the event page: who it’s for, what happens, anything to prepare</span>
             <RichTextEditor value={f.description} onChange={html => set('description', html)} placeholder="Describe the event…" minHeight={140} />
           </div>
+          <label className={label}>Programme <span className="font-normal text-muted">one line per item, starting with its time, e.g. 15:20 Live tour of the platform</span><textarea value={f.agenda} onChange={e => set('agenda', e.target.value)} rows={4} placeholder={'15:00 Welcome and the vision · John Nyah Mbout\n15:20 Live tour of the platform'} className="input-base" /></label>
           <label className={label}>What people get <span className="font-normal text-muted">one point per line</span><textarea value={f.outcomes} onChange={e => set('outcomes', e.target.value)} rows={4} className="input-base" /></label>
           <div className="grid gap-4 sm:grid-cols-2">
             <label className={label}>Programme<select value={f.programmeId} onChange={e => { set('programmeId', e.target.value); set('subjectId', ''); }} className="input-base"><option value="">None</option>{programmes.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>

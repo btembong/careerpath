@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1920 960" preserveAspectRatio="xMidYMid slice">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1A58C6"/>
+      <stop offset="0.5" stop-color="#0B36A8"/>
+      <stop offset="1" stop-color="#2A68CF"/>
+    </linearGradient>
+    <!-- Lit from the top edge, fading downwards -->
+    <linearGradient id="down" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#36BDFF" stop-opacity="0.7"/>
+      <stop offset="0.45" stop-color="#1F7BF0" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#1F7BF0" stop-opacity="0"/>
+    </linearGradient>
+    <!-- Lit from the bottom edge, fading upwards -->
+    <linearGradient id="up" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#36BDFF" stop-opacity="0.7"/>
+      <stop offset="0.45" stop-color="#1F7BF0" stop-opacity="0.28"/>
+      <stop offset="1" stop-color="#1F7BF0" stop-opacity="0"/>
+    </linearGradient>
+  </defs>
+  <rect width="1920" height="960" fill="url(#bg)"/>
+  <polygon points="35,0 318,162 318,542 35,704 -248,542 -248,162" fill="url(#down)"/>
+  <polygon points="460,56 741,218 741,542 460,704 179,542 179,218" fill="url(#up)"/>
+  <polygon points="879,0 1160,162 1160,542 879,704 599,542 599,162" fill="url(#down)"/>
+  <polygon points="1040,257 1321,419 1321,799 1040,961 760,799 760,419" fill="url(#down)"/>
+  <polygon points="1464,254 1745,416 1745,798 1464,958 1183,798 1183,416" fill="url(#up)"/>
+  <polygon points="1883,257 2164,419 2164,799 1883,961 1603,799 1603,419" fill="url(#down)"/>
+</svg>
