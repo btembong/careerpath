@@ -77,7 +77,7 @@ export function EventPage({ initial }: { initial: EventView }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <section className="relative overflow-hidden rounded-2xl bg-[#0B36A8] bg-cover bg-center text-[#FFFFFF]" style={{ backgroundImage: 'url(/events/hero-hex.svg)' }}>
+      <section className="keep-light relative overflow-hidden rounded-2xl bg-[#0B36A8] bg-cover bg-center text-[#FFFFFF]" style={{ backgroundImage: 'url(/events/hero-hex.svg)' }}>
         <div className="grid gap-7 px-5 py-7 sm:px-8 sm:py-9 lg:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] lg:items-start lg:gap-10 lg:px-10 lg:py-11">
           <div className="flex min-w-0 flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
