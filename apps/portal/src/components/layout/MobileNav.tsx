@@ -112,6 +112,7 @@ const ROLES: Record<string, { tabs: NavItem[]; menu: NavGroup[]; profile: string
         { label: 'Coupons', href: '/admin/coupons', icon: 'tag' },
         { label: 'Live classes', href: '/admin/live', icon: 'live' },
         { label: 'Events', href: '/admin/events', icon: 'calendar' },
+        { label: 'Promotions', href: '/admin/promotions', icon: 'sparkles' },
         { label: 'Commissions', href: '/admin/reviews', icon: 'dollar' },
       ] },
       { items: [

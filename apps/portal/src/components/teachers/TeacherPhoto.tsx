@@ -6,6 +6,8 @@ const SIZES = {
   card: 'h-[136px] w-[136px] rounded-[22px] text-[48px]',
   hero: 'h-24 w-24 rounded-[18px] text-[34px] sm:h-[120px] sm:w-[120px] sm:rounded-[22px] sm:text-[44px]',
   row: 'h-24 w-24 rounded-[18px] text-[34px]',
+  /** Several side by side, e.g. an event's speakers in the promo popup */
+  small: 'h-[68px] w-[68px] rounded-[14px] text-[22px] sm:h-[76px] sm:w-[76px] sm:text-[25px]',
 };
 
 /**

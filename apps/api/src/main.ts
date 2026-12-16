@@ -41,9 +41,13 @@ async function bootstrap() {
     .map(o => o.trim())
     .concat(production ? [] : ['http://localhost:3000', 'http://localhost:3001', 'http://localhost:3002']);
 
-  app.enableCors({
-    origin: allowedOrigins,
-    credentials: true,
+  // The main WordPress website reads the running promo (through /promo.js); only that public path accepts it
+  const websiteOrigins = ['https://careerpathafrica.com', 'https://www.careerpathafrica.com'];
+  app.enableCors((req: { url?: string }, done: (err: Error | null, options: object) => void) => {
+    const promo = (req.url ?? '').startsWith('/api/v1/promos/public/');
+    done(null, promo
+      ? { origin: [...allowedOrigins, ...websiteOrigins], credentials: false }
+      : { origin: allowedOrigins, credentials: true });
   });
 
   // The API's own documentation pages: for development only

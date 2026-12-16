@@ -2225,3 +2225,38 @@ model EventPollVote {
 
   @@id([pollId, userId])
 }
+
+/// A promo popup. One runs at a time (active, between its dates); it shows on the app and/or the main
+/// WordPress website (through /promo.js), to visitors, students and/or teachers.
+model Promo {
+  id          String    @id @default(uuid())
+  /// The small label in the pill, e.g. "Official launch · Free"
+  eyebrow     String?
+  headline    String
+  body        String?
+  /// A picture for the left side; empty = the blue hexagon background
+  imageUrl    String?
+  buttonLabel String
+  /// Where the button goes: a path on the app (/events/…) or a full link
+  buttonUrl   String
+  /// Shows a countdown to this moment when set
+  countdownTo DateTime?
+  /// VISITOR (not signed in), STUDENT, TEACHER
+  audience    String[]  @default(["VISITOR", "STUDENT"])
+  /// APP (app.careerpathafrica.com), WEBSITE (careerpathafrica.com, through /promo.js)
+  sites       String[]  @default(["APP"])
+  startsAt    DateTime
+  endsAt      DateTime
+  /// ONCE, DAILY or EVERY (visit)
+  frequency   String    @default("DAILY")
+  /// DELAY (after 5 seconds), SCROLL (halfway down) or NOW
+  trigger     String    @default("DELAY")
+  active      Boolean   @default(false)
+  shown       Int       @default(0)
+  clicked     Int       @default(0)
+  createdById String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([active, startsAt, endsAt])
+}

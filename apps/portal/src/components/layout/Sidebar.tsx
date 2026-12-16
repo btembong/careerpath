@@ -114,6 +114,7 @@ const ADMIN: Item[] = [
     { label: 'Coupons',         href: '/admin/coupons' },
     { label: 'Live Classes',    href: '/admin/live' },
     { label: 'Events',          href: '/admin/events' },
+    { label: 'Promotions',      href: '/admin/promotions' },
     { label: 'Commissions',     href: '/admin/reviews' },
   ]},
   { label: 'People', icon: 'users', children: [

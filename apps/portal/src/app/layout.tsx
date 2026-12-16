@@ -5,6 +5,7 @@ import { ServiceWorkerRegistration } from '@/components/providers/ServiceWorkerR
 import { DisplayPrefsApplier } from '@/components/providers/DisplayPrefsApplier';
 import { ErrorReporter } from '@/components/providers/ErrorReporter';
 import { CookieConsent } from '@/components/public/CookieConsent';
+import { PromoPopup } from '@/components/promos/PromoPopup';
 import './globals.css';
 
 // Bricolage Grotesque is a variable font — no weight array needed.
@@ -55,6 +56,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           <ErrorReporter />
           {children}
           <CookieConsent />
+          <PromoPopup />
         </NotificationProvider>
       </body>
     </html>
