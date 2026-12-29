@@ -7,6 +7,7 @@ import { Topbar } from '@/components/layout/Topbar';
 import { AdminCoursesHero } from '@/components/hero/AdminContentHeroes';
 import { Button } from '@/components/ui/Button';
 import { Dialog, DialogContent, DialogFooter, Drawer, DrawerContent, DrawerSection } from '@/components/ui/Dialog';
+import { CourseDeleteDialog } from '@/components/courses/CourseDeleteDialog';
 import { QuickAdd, TagPickers, useTaxonomy, progName, type TaxOptions } from '@/components/admin/taxonomy';
 import { PricingSettings } from '@/components/admin/PricingSettings';
 import { majorToMinor, minorToMajor } from '@cpa/shared';
@@ -288,6 +289,7 @@ function SetPrice({ open, count, onClose, onSave }: { open: boolean; count: numb
 
 function CourseDrawer({ id, opts, pkgs, onClose, onSaved, onAdd }: { id: string; opts: TaxOptions; pkgs: Pkg[]; onClose: () => void; onSaved: () => Promise<void>; onAdd: (kind: 'programme' | 'subject', programmeId: string | null, then: (id: string) => void) => void }) {
   const [d, setD] = useState<Detail | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [tags, setTags] = useState<Tags>({ programmeId: null, subjectId: null, levelId: null });
   const [teacher, setTeacher] = useState('none');
   const [status, setStatus] = useState<Row['status']>('DRAFT');
@@ -441,8 +443,16 @@ function CourseDrawer({ id, opts, pkgs, onClose, onSaved, onAdd }: { id: string;
           </DrawerSection>
           <DrawerSection title="History"><ActivityHistory targetType="PlatformCourse" targetId={d.id} /></DrawerSection>
           {d.wpCategories.length > 0 && <DrawerSection title="WordPress categories"><div className="flex flex-wrap gap-1.5">{d.wpCategories.map(c => <span key={c} className="rounded border border-line bg-subtle px-2 py-1 text-xs text-ink2">{c}</span>)}</div></DrawerSection>}
+          <DrawerSection title="Delete">
+            {/* A published course is archived first (Status above); a course any student had is never deleted */}
+            <p className="text-[13px] text-ink2">{d.status === 'DRAFT' || d.status === 'ARCHIVED'
+              ? 'Removes the course and everything in it, for good. Only possible if no student ever bought, joined or opened it.'
+              : 'A published course is archived first: set Status to Archived and save. Students who have it keep their access.'}</p>
+            {(d.status === 'DRAFT' || d.status === 'ARCHIVED') && <Button size="sm" variant="danger" className="mt-2 self-start" onClick={() => setDeleting(d.id)}>Delete course…</Button>}
+          </DrawerSection>
         </>}
       </DrawerContent>
+      <CourseDeleteDialog courseId={deleting} onClose={() => setDeleting(null)} onDeleted={async () => { setDeleting(null); await onSaved(); onClose(); }} />
     </Drawer>
   );
 }

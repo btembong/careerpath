@@ -117,13 +117,15 @@ export class PlatformCoursesService {
 
   async getCourse(id: string, viewer: UserProfile) {
     const isStudent = (viewer.role as UserRole) === UserRole.STUDENT;
-    const course = await this.prisma.platformCourse.findUniqueOrThrow({
+    const course = await this.prisma.platformCourse.findUnique({
       where: { id },
       include: {
         ...courseIncludes(),
         enrollments: isStudent ? { where: { studentId: viewer.id } } : false,
       },
     });
+    // A deleted course (or a wrong link) is “not found”, not a server error
+    if (!course) throw new NotFoundException('Course not found');
 
     // Admins and the course's own teacher see everything; anyone else only sees paid lesson content
     // when they have access (free previews excepted) — otherwise this endpoint bypassed the paywall.
@@ -360,6 +362,117 @@ export class PlatformCoursesService {
     return this.prisma.platformCourse.update({
       where: { id }, data: { status: CourseStatus.ARCHIVED },
     });
+  }
+
+  // ── Withdrawing, retiring and deleting ────────────────────
+
+  /** The teacher takes a course back out of review, to change it or delete it */
+  async withdrawFromReview(id: string, actor: UserProfile) {
+    const course = await this.assertCourseAccess(id, actor);
+    if (course.status !== CourseStatus.PENDING_REVIEW) throw new BadRequestException('Only a course waiting for review can be withdrawn');
+    // Its review record stays (with the agreed shares); the reviewer's queue only lists courses still waiting
+    const now = await this.prisma.platformCourse.update({ where: { id }, data: { status: CourseStatus.DRAFT } });
+    this.audit.record({ action: 'course.withdraw', area: 'Courses', actorId: actor.id, targetType: 'PlatformCourse', targetId: id, targetLabel: course.title, summary: `Withdrew “${course.title}” from review` });
+    return now;
+  }
+
+  /** A teacher can't remove a published course: this asks the admins to retire it */
+  async requestRetire(id: string, actor: UserProfile, reason?: string) {
+    const course = await this.assertCourseAccess(id, actor);
+    // A published course, or a draft students have had (it was live before): both need an admin to archive them
+    if (course.status === CourseStatus.ARCHIVED || course.status === CourseStatus.PENDING_REVIEW) throw new BadRequestException(course.status === CourseStatus.ARCHIVED ? 'This course is already archived' : 'Withdraw it from review first');
+    const why = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : null;
+    const admins = await this.prisma.userProfile.findMany({ where: { role: UserRole.ADMIN, deletedAt: null }, select: { id: true } });
+    const who = [actor.firstName, actor.lastName].filter(Boolean).join(' ') || actor.name || actor.email;
+    this.notifications.notify(admins.map(a => a.id), {
+      type: 'review', title: 'A teacher asks to retire a course', body: `${who} asks to retire “${course.title}”.${why ? ` Reason: ${why}` : ''}`,
+      href: `/admin/courses/manage?course=${id}`,
+    });
+    this.audit.record({ action: 'course.retire-request', area: 'Courses', actorId: actor.id, targetType: 'PlatformCourse', targetId: id, targetLabel: course.title, summary: `Asked the admins to retire “${course.title}”${why ? `: ${why}` : ''}` });
+    return { sent: true };
+  }
+
+  /**
+   * Everything that means a student has had this course. Deleting the course would take any of it away, so a
+   * course with any of it can't be deleted; it stays archived instead.
+   */
+  private async learnersOf(courseId: string) {
+    const lessonIds = (await this.prisma.lesson.findMany({ where: { module: { courseId } }, select: { id: true } })).map(l => l.id);
+    const questionIds = (await this.prisma.questionBank.findMany({ where: { courseId }, select: { id: true } })).map(q => q.id);
+    const course = await this.prisma.platformCourse.findUnique({ where: { id: courseId }, select: { teacherId: true } });
+    const [purchases, enrolments, certificates, quizAttempts, progress, practice, packages, posts, testAnswers, questionProgress] = await Promise.all([
+      this.prisma.coursePurchase.count({ where: { courseId } }),
+      this.prisma.courseEnrollment.count({ where: { courseId } }),
+      this.prisma.certificate.count({ where: { courseId } }),
+      this.prisma.quizAttempt.count({ where: { courseId } }),
+      lessonIds.length ? this.prisma.lessonProgress.count({ where: { lessonId: { in: lessonIds } } }) : 0,
+      lessonIds.length ? this.prisma.practiceAttempt.count({ where: { lessonId: { in: lessonIds } } }) : 0,
+      this.prisma.packagePurchase.count({ where: { package: { courseIds: { has: courseId } } } }),
+      this.prisma.courseDiscussionPost.count({ where: { courseId, ...(course && { authorId: { not: course.teacherId } }) } }),
+      questionIds.length ? this.prisma.testAnswer.count({ where: { questionId: { in: questionIds } } }) : 0,
+      questionIds.length ? this.prisma.questionProgress.count({ where: { questionId: { in: questionIds } } }) : 0,
+    ]);
+    const found: string[] = [];
+    const say = (n: number, one: string, many = `${one}s`) => { if (n) found.push(`${n} ${n === 1 ? one : many}`); };
+    say(purchases, 'purchase'); say(packages, 'package purchase'); say(enrolments, 'enrolment'); say(certificates, 'certificate');
+    say(progress, 'lesson started by students', 'lessons started by students'); say(quizAttempts, 'quiz attempt'); say(practice, 'practice attempt');
+    say(posts, 'student post'); say(testAnswers + questionProgress, 'Test Centre answer');
+    return { any: found.length > 0, found };
+  }
+
+  /** Whether this person can delete this course now, why not, and what a delete would remove */
+  async deleteCheck(id: string, actor: UserProfile) {
+    const course = await this.assertCourseAccess(id, actor);
+    const admin = (actor.role as UserRole) === UserRole.ADMIN;
+    const lessons = await this.prisma.lesson.findMany({ where: { module: { courseId: id } }, select: { id: true } });
+    const [modules, questions, files, mocks, liveQuizzes] = await Promise.all([
+      this.prisma.courseModule.count({ where: { courseId: id } }),
+      this.prisma.questionBank.count({ where: { courseId: id } }),
+      lessons.length ? this.prisma.lessonAttachment.count({ where: { lessonId: { in: lessons.map(l => l.id) } } }) : 0,
+      this.prisma.mockExam.findMany({ where: { courseIds: { has: id } }, select: { title: true } }),
+      this.prisma.classQuiz.count({ where: { courseId: id } }),
+    ]);
+    const content = { modules, lessons: lessons.length, questions, files };
+    const learners = await this.learnersOf(id);
+    let reason: string | null = null;
+    if (course.source === CourseSource.WORDPRESS) reason = 'This course comes from the WordPress site, so the next import would bring it back. Archive it instead.';
+    else if (course.status === CourseStatus.PENDING_REVIEW) reason = admin ? 'Archive it, or send it back to the teacher, first.' : 'Withdraw it from review first.';
+    else if (course.status === CourseStatus.PUBLISHED) reason = admin ? 'Archive it first, so nothing live disappears in one click.' : 'A published course can only be retired by an admin. Ask an admin to retire it.';
+    else if (course.status === CourseStatus.ARCHIVED && !admin) reason = 'Only an admin can delete an archived course.';
+    else if (learners.any) reason = `Students have had this course (${learners.found.join(', ')}). It stays ${course.status === CourseStatus.ARCHIVED ? 'archived' : 'as it is'} so their work is kept${admin ? '' : '; ask an admin to archive it'}.`;
+    else if (mocks.length) reason = `It's used by ${mocks.length === 1 ? 'the mock exam' : 'the mock exams'} ${mocks.map(m => `“${m.title}”`).join(', ')}. Take it out there first.`;
+    else if (liveQuizzes) reason = 'Live classes use quizzes from this course. Remove them there first.';
+    return { canDelete: !reason, reason, status: course.status, title: course.title, content, learners: learners.found };
+  }
+
+  /** Delete a course for good: only a draft (or, for admins, an archived course) that no student ever had */
+  async deleteCourse(id: string, actor: UserProfile) {
+    const check = await this.deleteCheck(id, actor);
+    if (!check.canDelete) throw new BadRequestException(check.reason ?? 'This course can’t be deleted');
+    try {
+      await this.prisma.$transaction(async tx => {
+        // Its questions (lesson quizzes and its question bank), its review record and import record go with it
+        await tx.questionBank.deleteMany({ where: { courseId: id } });
+        await tx.courseAssignment.deleteMany({ where: { courseId: id } });
+        await tx.courseDiscussionPost.deleteMany({ where: { courseId: id } });
+        await tx.tutorImport.deleteMany({ where: { courseId: id } });
+        await tx.studyBlock.updateMany({ where: { courseId: id }, data: { courseId: null } });
+        // Packages that listed it (none was ever bought, or the check would have stopped here) drop it
+        for (const p of await tx.package.findMany({ where: { courseIds: { has: id } }, select: { id: true, courseIds: true } })) {
+          await tx.package.update({ where: { id: p.id }, data: { courseIds: p.courseIds.filter(c => c !== id) } });
+        }
+        // Modules, lessons, their files, notes and bookmarks, and flashcard decks are removed with the course
+        await tx.platformCourse.delete({ where: { id } });
+      });
+    } catch (err: any) {
+      if (err?.code === 'P2003') throw new BadRequestException('Something else still points at this course, so it was kept. Archive it instead.');
+      throw err;
+    }
+    this.audit.record({
+      action: 'course.delete', area: 'Courses', actorId: actor.id, targetType: 'PlatformCourse', targetId: id, targetLabel: check.title,
+      summary: `Deleted the ${check.status === CourseStatus.ARCHIVED ? 'archived' : 'draft'} course “${check.title}” (${check.content.lessons} lesson${check.content.lessons === 1 ? '' : 's'}, ${check.content.questions} question${check.content.questions === 1 ? '' : 's'})`,
+    });
+    return { deleted: true };
   }
 
   // ── Modules ───────────────────────────────────────────────
@@ -612,7 +725,7 @@ export class PlatformCoursesService {
   }
 
   async getCourseProgress(studentId: string, courseId: string) {
-    const course = await this.prisma.platformCourse.findUniqueOrThrow({
+    const course = await this.prisma.platformCourse.findUnique({
       where: { id: courseId },
       include: {
         modules: {
@@ -626,6 +739,7 @@ export class PlatformCoursesService {
         },
       },
     });
+    if (!course) throw new NotFoundException('Course not found');
 
     const allLessons = course.modules.flatMap(m => m.lessons);
     const completedCount = allLessons.filter(l => l.progress[0]?.completed).length;
@@ -964,8 +1078,12 @@ export class PlatformCoursesService {
   // ── Enrollment ────────────────────────────────────────────
 
   async enrollStudent(studentId: string, courseId: string, wpUserId?: number) {
-    const target = await this.prisma.platformCourse.findUnique({ where: { id: courseId }, select: { source: true, isSoldIndividually: true, priceAmount: true } });
+    const target = await this.prisma.platformCourse.findUnique({ where: { id: courseId }, select: { source: true, isSoldIndividually: true, priceAmount: true, status: true } });
     if (!target) throw new NotFoundException('Course not found');
+    // Archived: only students who already have it carry on; nobody new joins
+    if (target.status === CourseStatus.ARCHIVED && !(await this.prisma.courseEnrollment.findUnique({ where: { studentId_courseId: { studentId, courseId } } }))) {
+      throw new BadRequestException('This course is no longer open to new students');
+    }
     // WordPress courses are free to join until an admin puts a price on them; then they are bought like any course
     const priced = target.isSoldIndividually && (target.priceAmount ?? 0) > 0;
     const free = (target.source === CourseSource.WORDPRESS && !priced) || (target.isSoldIndividually && !target.priceAmount);
@@ -1314,7 +1432,8 @@ export class PlatformCoursesService {
     ]);
     const priced = !!course && course.isSoldIndividually && (course.priceAmount ?? 0) > 0;
     const enrollmentCounts = !!course && ((course.source === CourseSource.WORDPRESS && !priced) || (course.isSoldIndividually && !course.priceAmount));
-    return course?.status === 'PUBLISHED' && !!(pkg || purchase || (enrollmentCounts && enrollment));
+    // An archived course stays open to the students who already had it; nobody new can get it
+    return (course?.status === 'PUBLISHED' || course?.status === 'ARCHIVED') && !!(pkg || purchase || (enrollmentCounts && enrollment));
   }
 
   /**

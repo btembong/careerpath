@@ -215,6 +215,36 @@ export class PlatformCoursesController {
     return this.svc.rejectCourse(id, dto?.notes);
   }
 
+  @Get(':id/delete-check')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Whether I can delete this course, why not, and what a delete would remove' })
+  deleteCheck(@Param('id') id: string, @CurrentUser() user: UserProfile) {
+    return this.svc.deleteCheck(id, user);
+  }
+
+  @Delete(':id')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @ApiOperation({ summary: 'Delete a course for good: teachers their own drafts, admins drafts and archived courses, never one a student had' })
+  deleteCourse(@Param('id') id: string, @CurrentUser() user: UserProfile) {
+    return this.svc.deleteCourse(id, user);
+  }
+
+  @Post(':id/withdraw')
+  @Roles(UserRole.ADMIN, UserRole.TEACHER)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '[Teacher] Take a course back out of review, as a draft' })
+  withdraw(@Param('id') id: string, @CurrentUser() user: UserProfile) {
+    return this.svc.withdrawFromReview(id, user);
+  }
+
+  @Post(':id/retire-request')
+  @Roles(UserRole.TEACHER)
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: '[Teacher] Ask the admins to retire (archive) a published course' })
+  retireRequest(@Param('id') id: string, @CurrentUser() user: UserProfile, @Body('reason') reason?: string) {
+    return this.svc.requestRetire(id, user, reason);
+  }
+
   @Post(':id/archive')
   @Roles(UserRole.ADMIN)
   @HttpCode(HttpStatus.OK)

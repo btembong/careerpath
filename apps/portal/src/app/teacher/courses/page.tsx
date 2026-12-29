@@ -11,6 +11,7 @@ import { notify } from '@/lib/notify';
 import api from '@/lib/api';
 import { CourseCover } from '@/components/courses/CourseCover';
 import { TeacherCoursesHero } from '@/components/hero/TeacherWorkHeroes';
+import { CourseDeleteDialog } from '@/components/courses/CourseDeleteDialog';
 
 type Status = 'DRAFT' | 'PENDING_REVIEW' | 'PUBLISHED' | 'ARCHIVED';
 interface Course {
@@ -22,7 +23,7 @@ interface Course {
 }
 interface Checklist { items: { key: string; label: string; ok: boolean; required: boolean }[]; readyToSubmit: boolean }
 
-type Tab = 'all' | 'PUBLISHED' | 'PENDING_REVIEW' | 'DRAFT';
+type Tab = 'all' | 'PUBLISHED' | 'PENDING_REVIEW' | 'DRAFT' | 'ARCHIVED';
 const STATUS: Record<Status, { label: string; blue: boolean }> = {
   PUBLISHED: { label: 'Published', blue: true },
   PENDING_REVIEW: { label: 'In review', blue: true },
@@ -43,6 +44,12 @@ export default function TeacherCoursesPage() {
   const [creating, setCreating] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const [showNew, setShowNew] = useState(false);
+  // Deleting a draft, taking one out of review, and asking an admin to retire a course
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [withdrawing, setWithdrawing] = useState<string | null>(null);
+  const [retiring, setRetiring] = useState<Course | null>(null);
+  const [retireWhy, setRetireWhy] = useState('');
+  const [sending, setSending] = useState(false);
 
   async function load() {
     const r = await api.get('/platform-courses').catch(() => ({ data: [] }));
@@ -75,6 +82,21 @@ export default function TeacherCoursesPage() {
     } finally { setSubmitting(null); }
   }
 
+  async function withdraw(id: string) {
+    setWithdrawing(id);
+    try { await api.post(`/platform-courses/${id}/withdraw`); notify.success('Withdrawn from review', { description: 'It’s a draft again: change it, or delete it.' }); await load(); }
+    catch (err: any) { notify.error(err?.response?.data?.message ?? 'Could not withdraw the course'); }
+    finally { setWithdrawing(null); }
+  }
+
+  async function askRetire() {
+    if (!retiring) return;
+    setSending(true);
+    try { await api.post(`/platform-courses/${retiring.id}/retire-request`, { reason: retireWhy }); notify.success('Sent to the admins', { description: 'An admin will archive it. Students who have it keep their access.' }); setRetiring(null); setRetireWhy(''); }
+    catch (err: any) { notify.error(err?.response?.data?.message ?? 'Could not send the request'); }
+    finally { setSending(false); }
+  }
+
   async function create() {
     if (!newTitle.trim()) return;
     setCreating(true);
@@ -87,9 +109,11 @@ export default function TeacherCoursesPage() {
     }
   }
 
-  const count = (t: Tab) => t === 'all' ? courses.length : courses.filter(c => c.status === t).length;
-  const shown = courses.filter(c => tab === 'all' || c.status === tab);
-  const TABS: [Tab, string][] = [['all', 'All'], ['PUBLISHED', 'Published'], ['PENDING_REVIEW', 'In review'], ['DRAFT', 'Drafts']];
+  // Archived courses live under their own tab, so the main list stays clean
+  const inTab = (c: Course, t: Tab) => (t === 'all' ? c.status !== 'ARCHIVED' : c.status === t);
+  const count = (t: Tab) => courses.filter(c => inTab(c, t)).length;
+  const shown = courses.filter(c => inTab(c, tab));
+  const TABS: [Tab, string][] = [['all', 'All'], ['PUBLISHED', 'Published'], ['PENDING_REVIEW', 'In review'], ['DRAFT', 'Drafts'], ...(count('ARCHIVED') ? [['ARCHIVED', 'Archived'] as [Tab, string]] : [])];
 
   return (
     <div className="flex min-h-full flex-col">
@@ -98,7 +122,7 @@ export default function TeacherCoursesPage() {
 
       <div className="flex flex-col gap-5 p-4 lg:px-7 lg:py-6">
         <TeacherCoursesHero onNew={() => setShowNew(true)} />
-        <div role="tablist" aria-label="Filter courses" className="flex self-start gap-1 rounded-lg border border-line bg-white p-1">
+        <div role="tablist" aria-label="Filter courses" className="flex max-w-full self-start gap-1 overflow-x-auto rounded-lg border border-line bg-white p-1">
           {TABS.map(([k, l]) => (
             <button key={k} type="button" role="tab" aria-selected={tab === k} onClick={() => setTab(k)}
               className={clsx('h-8 rounded-md px-3 text-[13px] transition-colors',
@@ -176,6 +200,9 @@ export default function TeacherCoursesPage() {
                       <Link href={`/teacher/courses/${c.id}/discussion`} className="inline-flex h-8 items-center rounded-md border border-line bg-white px-3 text-[13px] font-semibold text-navy hover:bg-subtle">Discussion</Link>
                     )}
                     <span className="flex-1" />
+                    {c.status === 'DRAFT' && <Button size="sm" variant="danger" onClick={() => setDeleting(c.id)}>Delete</Button>}
+                    {c.status === 'PENDING_REVIEW' && <Button size="sm" variant="secondary" loading={withdrawing === c.id} onClick={() => withdraw(c.id)}>Withdraw</Button>}
+                    {c.status === 'PUBLISHED' && <Button size="sm" variant="secondary" onClick={() => setRetiring(c)}>Ask to retire</Button>}
                     {c.status === 'DRAFT' && (
                       <Button size="sm" loading={submitting === c.id} disabled={!cl?.readyToSubmit} onClick={() => submit(c.id)}>Submit for review</Button>
                     )}
@@ -186,6 +213,23 @@ export default function TeacherCoursesPage() {
           </div>
         )}
       </div>
+
+      <CourseDeleteDialog courseId={deleting} onClose={() => setDeleting(null)} onDeleted={() => { setDeleting(null); load(); }}
+        onAskAdmin={() => { const c = courses.find(x => x.id === deleting); if (c) setRetiring(c); }} />
+
+      <Dialog open={!!retiring} onOpenChange={o => { if (!o) { setRetiring(null); setRetireWhy(''); } }}>
+        {retiring && (
+          <DialogContent title={`Ask to retire “${retiring.title}”`} description="An admin archives it: it leaves the catalogue and nobody new can join. Students who have it keep their access and certificates.">
+            <label className="flex flex-col gap-1.5"><span className="text-[13px] font-semibold text-navy">Why <span className="font-normal text-muted">optional</span></span>
+              <textarea value={retireWhy} onChange={e => setRetireWhy(e.target.value)} rows={3} maxLength={500} placeholder="For example: replaced by the 2027 edition" className="input-base" />
+            </label>
+            <DialogFooter>
+              <Button size="sm" variant="secondary" onClick={() => { setRetiring(null); setRetireWhy(''); }}>Cancel</Button>
+              <Button size="sm" loading={sending} onClick={askRetire}>Send to the admins</Button>
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
 
       <Dialog open={showNew} onOpenChange={setShowNew}>
         {showNew && (

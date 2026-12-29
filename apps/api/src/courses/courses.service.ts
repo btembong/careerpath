@@ -77,11 +77,13 @@ export class CoursesService {
 
   async getReviewerQueue(reviewerId: string) {
     const own = (await this.prisma.platformCourse.findMany({ where: { teacherId: reviewerId }, select: { id: true } })).map(c => c.id);
+    // Only courses still waiting: a teacher can withdraw one, which leaves its review record pending
+    const waiting = (await this.prisma.platformCourse.findMany({ where: { status: 'PENDING_REVIEW' }, select: { id: true } })).map(c => c.id);
     return this.prisma.courseAssignment.findMany({
       where: {
         reviewerId,
         reviewStatus: 'PENDING',
-        courseId: { notIn: own },
+        courseId: { notIn: own, in: waiting },
       },
       orderBy: { updatedAt: 'asc' },
     });
@@ -121,7 +123,7 @@ export class CoursesService {
         resubmitted: a.reviewStatus === 'PENDING' && !!a.reviewedAt,
       };
     };
-    const queue = assignments.filter(a => a.reviewStatus === 'PENDING').map(row).filter(Boolean)
+    const queue = assignments.filter(a => a.reviewStatus === 'PENDING' && byId.get(a.courseId)?.status === 'PENDING_REVIEW').map(row).filter(Boolean)
       .sort((x, y) => (x!.submittedAt?.getTime() ?? 0) - (y!.submittedAt?.getTime() ?? 0));
     const history = assignments.filter(a => a.reviewStatus !== 'PENDING' && a.reviewedAt).map(row).filter(Boolean)
       .sort((x, y) => y!.reviewedAt!.getTime() - x!.reviewedAt!.getTime());
